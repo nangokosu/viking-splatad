@@ -104,40 +104,82 @@ def test_single_value_rejects_disagreeing_values():
         builder.single_value([5, 4], "run count")
 
 
-def make_facts(june_precision_separated: bool) -> object:
+def make_facts(june_precision_separated: bool = False, seeds_raise_recall: bool = False,
+               loss_recall_separated: bool = True) -> object:
     """Synthetic facts with the gap pattern the takeaway wording assumes (or one premise flipped).
 
     Args:
-        june_precision_separated: True breaks the "June precision ranges overlap" premise.
+        june_precision_separated: June loss precision gap ranges separated (default False, as today).
+        seeds_raise_recall: True flips the sign of both ``init`` recall gaps to positive, which
+            breaks the "seeds alone lower recall in both sessions" premise.
+        loss_recall_separated: False marks both loss recall gaps as not separated, which breaks the
+            "loss raises recall in both sessions, ranges separated" premise.
 
     Returns:
         A ``PosterFacts``.
     """
     gap = builder.numbers.GapResult
     loss, init = builder.numbers.LOSS_METHOD, builder.numbers.INIT_METHOD
+    # Recall gaps of the init arm are negative today; flipping takes the absolute value.
+    june_init_recall = abs(-3.0) if seeds_raise_recall else -3.0
+    may_init_recall = abs(-5.8) if seeds_raise_recall else -5.8
     gaps = {
-        "june_tall_grass": {loss: {"recall": gap(3.8, True), "precision": gap(0.7, june_precision_separated),
+        "june_tall_grass": {loss: {"recall": gap(3.8, loss_recall_separated),
+                                   "precision": gap(0.7, june_precision_separated),
                                    "iou": gap(3.3, True)},
-                            init: {"recall": gap(-3.0, True), "precision": gap(-0.5, False), "iou": gap(-2.6, True)}},
-        "may_short_grass": {loss: {"recall": gap(9.2, True), "precision": gap(-7.9, True), "iou": gap(6.7, True)},
-                            init: {"recall": gap(-5.8, True), "precision": gap(-2.7, True), "iou": gap(-5.4, True)}},
+                            init: {"recall": gap(june_init_recall, True), "precision": gap(-0.5, False),
+                                   "iou": gap(-2.6, True)}},
+        "may_short_grass": {loss: {"recall": gap(9.2, loss_recall_separated), "precision": gap(-7.9, True),
+                                   "iou": gap(6.7, True)},
+                            init: {"recall": gap(may_init_recall, True), "precision": gap(-2.7, True),
+                                   "iou": gap(-5.4, True)}},
     }
     return builder.PosterFacts(metrics={}, gaps=gaps, threshold_text="0.5", scored_thresholds=("0.5", "0.8"),
                                voxel_size_m=0.52, run_count=5, training_steps=20000, steps_vary=False,
                                obstacle_cells={}, hit_counts={}, arm_colours={}, both_hex="000000")
 
 
-def test_takeaway_states_magnitudes_from_the_gaps():
-    """The sentence quotes each gap and words the May precision drop as a positive magnitude."""
-    text = "".join(run.text for run in builder.results_takeaway(make_facts(june_precision_separated=False)))
-    assert "+3.8 pts in June" in text and "+9.2 pts in May" in text
-    assert "precision falls 7.9 pts" in text
+def paragraph_text(paragraph: object) -> str:
+    """Join the run texts of one poster paragraph.
+
+    Args:
+        paragraph: A layout ``Paragraph``.
+
+    Returns:
+        The paragraph's plain text.
+    """
+    return "".join(run.text for run in paragraph.runs)
 
 
-def test_takeaway_refuses_wording_the_data_does_not_support():
-    """If June precision ranges were separated, "ranges overlap" would be false, so the builder raises."""
-    with pytest.raises(ValueError, match="June precision"):
-        builder.results_takeaway(make_facts(june_precision_separated=True))
+def test_takeaway_quotes_no_numbers_and_names_the_future_work():
+    """Two paragraphs: a number-free takeaway naming pruning, and a future-work paragraph with both ideas."""
+    facts = make_facts()
+    paragraphs = builder.results_takeaway(facts)
+    assert len(paragraphs) == 2
+    takeaway_text, future_work_text = (paragraph_text(paragraph) for paragraph in paragraphs)
+    # Gap numbers ("+3.8 pts") are shown elsewhere in the section, so the takeaway quotes none of them: no gap's
+    # magnitude appears and no "pts" unit. (A blanket digit ban would wrongly reject "3DGS".)
+    gap_magnitudes = {f"{abs(metric_gap.gap_points)}" for session_gaps in facts.gaps.values()
+                      for method_gaps in session_gaps.values() for metric_gap in method_gaps.values()}
+    assert all(magnitude not in takeaway_text for magnitude in gap_magnitudes)
+    assert "pts" not in takeaway_text
+    assert "pruning" in takeaway_text
+    assert "separate radar opacity" in future_work_text
+    assert "lidar loss" in future_work_text
+    # The lidar view P1 is not part of the takeaway wording.
+    assert all("P1" not in text for text in (takeaway_text, future_work_text))
+
+
+def test_takeaway_refuses_when_seeds_alone_raise_recall():
+    """If seeds alone raised recall, "seeds alone lower recall" would be false, so the builder raises."""
+    with pytest.raises(ValueError, match="seeds alone"):
+        builder.results_takeaway(make_facts(seeds_raise_recall=True))
+
+
+def test_takeaway_refuses_when_loss_recall_ranges_overlap():
+    """If the loss recall ranges overlapped, "ranges separated" would be false, so the builder raises."""
+    with pytest.raises(ValueError, match="loss raises recall"):
+        builder.results_takeaway(make_facts(loss_recall_separated=False))
 
 
 def test_fits_on_one_line_detects_a_line_too_wide_for_its_box():

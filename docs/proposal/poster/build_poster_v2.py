@@ -13,7 +13,8 @@ What it does:
        manifests; nothing on the poster is typed by hand.
     2. Lays the page out on a fixed grid: text is measured (``poster_layout.py``) so every box is sized to its
        content; the top cards grow to their tallest column, and when the results section is left too little
-       height (curves below ``MIN_CURVE_HEIGHT_IN``, or a 3D row too short for its takeaway) the build raises.
+       height (curves below ``MIN_CURVE_HEIGHT_IN``, or a 3D row too short for its takeaway and References
+       panels) the build raises.
     3. Renders the poster-scale figures at exactly their slot size by calling ``poster_threshold_figure.py``
        and ``poster_hit_difference_figure.py`` (skipped when the existing PNG's sidecar already matches).
     4. Opens the original poster (for its slide size, master and the three photos), clears the slide and
@@ -71,8 +72,9 @@ REFERENCE_IMAGE_MAX_HEIGHT_IN = 2.4
 # Vertical gaps: between blocks in a card, and after a sub-heading.
 BLOCK_GAP_IN = 0.3
 HEADING_GAP_IN = 0.12
-# Share of the results width taken by the table; the callout grid (CALLOUT_GRID_COLUMNS per row) takes the rest.
-TABLE_WIDTH_SHARE = 0.64
+# Share of the results width taken by the table; the callout grid (CALLOUT_GRID_COLUMNS per row) takes the rest
+# (0.56 keeps every callout label to two lines). The References panel sits in the bottom row, not here.
+TABLE_WIDTH_SHARE = 0.56
 # Inner padding of every table cell (inches).
 TABLE_CELL_INSET_IN = 0.08
 CALLOUT_GRID_COLUMNS = 2
@@ -82,12 +84,31 @@ MIN_CURVE_HEIGHT_IN = 5.5
 # curves_3d: the curves get this fixed, shorter height so the 3D hit-difference row below takes the rest (the
 # scene render is about 2:1, so its size is set by the row height). Chosen by rendering and inspecting.
 CURVES_3D_HEIGHT_IN = 4.3
-# curves_3d bottom row: the 3D figure's (render + legend) share of the row width; the takeaway panel takes the rest.
-HIT_DIFFERENCE_WIDTH_SHARE = 0.7
+# curves_3d bottom row: the 3D figure's (render + legend) share of the row width; the right column (takeaway above
+# References) takes the rest. 0.6 because the 3D render and its legend left whitespace that the right column now uses.
+HIT_DIFFERENCE_WIDTH_SHARE = 0.6
+# curves bottom row: the References panel's share of the row width (right of the takeaway panel); sized so the
+# references wrap onto few lines while the takeaway keeps most of the row.
+REFERENCES_PANEL_WIDTH_SHARE = 0.38
 
-# ---- Banner text (user's wording choices, 2026-11-27). Each title line must fit on one line of the banner. ----
+# ---- Poster text: references, banner, takeaway (user's wording choices, 2026-11-27). Each title line must fit
+# on one line of the banner. ----
+# Reference list, printed as [1], [2], ... in this order; the body text cites these numbers.
+REFERENCES = (
+    "Viking Hill Dataset. arXiv:2606.19154 (2026).",
+    "Hess et al. SplatAD. CVPR 2025. arXiv:2411.16816.",
+    "Kerbl et al. 3D Gaussian Splatting. ACM TOG 2023.",
+    "Huang et al. GaussianFormer. ECCV 2024. arXiv:2405.17429.",
+)
 TITLE_LINES = ("Seeing through tall grass: 4D radar for", "3D Gaussian Splatting of forest scenes")
-AUTHORS_TEXT = "Khai Nguyen, Dorsa Molaverdi, Neel Joshi"
+# Results takeaway paragraph (no numbers; its two directional premises are checked in results_takeaway).
+TAKEAWAY_TEXT = ("Radar initialization alone is not enough: without a loss tied to them, radar seeds are not "
+                 "protected from 3DGS pruning. The radar opacity loss keeps them and fills more obstacle cells in "
+                 "both seasons.")
+# Future-work paragraph printed under the takeaway.
+FUTURE_WORK_TEXT = ("a separate radar opacity, instead of the shared opacity the loss acts on now; an augmented "
+                    "lidar loss, since lidar rendering results are unaffected today.")
+AUTHORS_TEXT = "Khai Nguyen, Dorsa Molaverdikhani, Neel Joshi"
 AFFILIATION_TEXT = "Computational Imaging"
 # Separator between the authors and the affiliation in the byline.
 BYLINE_SEPARATOR = "  ·  "
@@ -99,11 +120,14 @@ SECTION_PT = 46
 SUBHEAD_PT = 32
 BODY_PT = 26
 CAPTION_PT = 21
+# Takeaway and future-work panel: caption size, so both paragraphs fit beside the 3D figure (curves_3d).
+TAKEAWAY_PT = CAPTION_PT
 FORMULA_PT = 30
 REFERENCE_PT = 19
 TABLE_HEADER_PT = 22
 TABLE_MEAN_PT = 28
 TABLE_RANGE_PT = 19
+# Callout fonts are large; the grid is stretched to the table column's height (see draw_callouts).
 CALLOUT_VALUE_PT = 50
 CALLOUT_LABEL_PT = 22
 PARAGRAPH_GAP_PT = 10
@@ -122,7 +146,8 @@ WHITE_HEX = "FFFFFF"
 # Colour of a negative gap callout (matplotlib tab10 red, the palette the arm colours come from).
 NEGATIVE_HEX = "D62728"
 CARD_LINE_PT = 2.0
-# Rounded-corner radius of cards as a fraction of the shorter side (python-pptx adjustment value).
+# Rounded-corner radius of cards in inches (add_rectangle converts it to the python-pptx adjustment, a fraction
+# of the shorter side).
 CARD_CORNER_RADIUS_IN = 0.2
 # Largest OOXML roundRect adjustment (radius = half the shorter side: a full pill).
 MAX_CORNER_ADJUSTMENT = 0.5
@@ -343,17 +368,17 @@ def points_text(gap: Any) -> str:
     return numbers.format_gap(gap)
 
 
-def results_takeaway(facts: PosterFacts) -> List[TextRun]:
-    """The results conclusion, worded from the gaps and separation flags.
+def results_takeaway(facts: PosterFacts) -> List[Paragraph]:
+    """The results conclusion and the future work, as two paragraphs with no numbers.
 
-    Every clause is checked against the data first; a clause whose premise does not hold raises, so the
-    poster can never state a direction or a separation the numbers do not support.
+    The wording claims a direction (the loss raises recall, seeds alone lower it); both premises are checked
+    against the data first, so the poster can never state a direction the numbers do not support.
 
     Args:
         facts: Poster facts.
 
     Returns:
-        Runs of one paragraph.
+        Two paragraphs: the takeaway, then the future work.
 
     Raises:
         ValueError: When a premise of the wording fails.
@@ -361,28 +386,23 @@ def results_takeaway(facts: PosterFacts) -> List[TextRun]:
     june, may = "june_tall_grass", "may_short_grass"
     loss, init = numbers.LOSS_METHOD, numbers.INIT_METHOD
     june_loss, may_loss = facts.gaps[june][loss], facts.gaps[may][loss]
-    # Step 1: premises of each clause.
+    # Step 1: premises of the two claims in TAKEAWAY_TEXT.
     premises = {
         "loss raises recall in both sessions, ranges separated":
             all(gap["recall"].gap_points > 0 and gap["recall"].separated for gap in (june_loss, may_loss)),
-        "June precision ranges overlap": june_loss["precision"].separated is False,
-        "May precision falls, ranges separated":
-            may_loss["precision"].gap_points < 0 and may_loss["precision"].separated is True,
         "seeds alone lower recall in both sessions":
             all(facts.gaps[session][init]["recall"].gap_points < 0 for session in (june, may)),
     }
     failed = [name for name, holds in premises.items() if not holds]
     if failed:
         raise ValueError(f"results wording no longer matches the data: {failed}")
-    # Step 2: the sentence, numbers from the gaps.
+    # Step 2: the paragraphs. The pruning claim reflects SplatAD's MCMC strategy, which relocates Gaussians
+    # with opacity <= mcmc_min_opacity at every refine step (docs/research/splatad_extension_points.md §1.4).
     return [
-        TextRun("Takeaway: ", bold=True, colour_hex=NAVY_HEX),
-        TextRun("radar seeds plus the opacity loss fill more obstacle cells than stock in both seasons "
-                f"(recall {points_text(june_loss['recall'])} in June, {points_text(may_loss['recall'])} in May; "
-                f"ranges separated). In June precision holds ({points_text(june_loss['precision'])}, ranges overlap); "
-                "in May precision falls "
-                f"{points_text(numbers.GapResult(abs(may_loss['precision'].gap_points), may_loss['precision'].separated)).lstrip('+')}"
-                ". Seeds alone lower recall in both seasons."),
+        body([TextRun("Takeaway: ", bold=True, colour_hex=NAVY_HEX), TextRun(TAKEAWAY_TEXT)],
+             TAKEAWAY_PT, BODY_HEX, PARAGRAPH_GAP_PT),
+        body([TextRun("Future work: ", bold=True, colour_hex=NAVY_HEX), TextRun(FUTURE_WORK_TEXT)],
+             TAKEAWAY_PT, BODY_HEX, 0),
     ]
 
 
@@ -578,7 +598,7 @@ def method_blocks(facts: PosterFacts, width_in: float) -> List[Block]:
 
 
 def evaluation_blocks(facts: PosterFacts, images, width_in: float) -> List[Block]:
-    """Data, scoring and references card content.
+    """Data and scoring card content (the references have their own panel in the results card).
 
     Args:
         facts: Poster facts.
@@ -588,11 +608,6 @@ def evaluation_blocks(facts: PosterFacts, images, width_in: float) -> List[Block
     Returns:
         Blocks, top to bottom.
     """
-    references = [
-        body(["[1] Viking Hill Dataset. arXiv:2606.19154 (2026)."], REFERENCE_PT, CAPTION_HEX, 2),
-        body(["[2] SplatAD. CVPR 2025. arXiv:2411.16816."], REFERENCE_PT, CAPTION_HEX, 2),
-        body(["[3] Kerbl et al. 3D Gaussian Splatting. ACM TOG 2023."], REFERENCE_PT, CAPTION_HEX, 0),
-    ]
     return [
         text_block([section_title("Data and scoring")], width_in, gap_after_in=BLOCK_GAP_IN),
         text_block([body(["A ground robot drives one forest trail in May and June [1]. SplatAD [2] renders camera "
@@ -603,13 +618,12 @@ def evaluation_blocks(facts: PosterFacts, images, width_in: float) -> List[Block
         text_block([subheading("Scoring")], width_in, gap_after_in=HEADING_GAP_IN),
         text_block([
             body([f"Cells of {facts.voxel_size_m:.2f} m; a cell is filled when Gaussian occupancy ≥ "
-                  f"{facts.threshold_text}."]),
+                  f"{facts.threshold_text}, read directly from the Gaussians as in [4]."]),
             body([TextRun("Recall: ", bold=True), "obstacle cells filled."], space_after_pt=4),
             body([TextRun("Precision: ", bold=True), "filled cells near obstacles that are obstacles."],
                  space_after_pt=4),
             body([TextRun("IoU: ", bold=True), "overlap ÷ union."], space_after_pt=0),
-        ], width_in),
-        text_block(references, width_in, gap_after_in=0.0),
+        ], width_in, gap_after_in=0.0),
     ]
 
 
@@ -1029,14 +1043,18 @@ def draw_table(slide, cells: Dict[str, Any], facts: PosterFacts, left_in: float,
 
 
 def draw_callouts(slide, specs: Sequence[Dict[str, Any]], left_in: float, top_in: float, width_in: float,
-                  grid_columns: int) -> float:
+                  grid_columns: int, target_height_in: float) -> float:
     """A grid of stat callouts (big gap value over a short label) on tinted panels.
+
+    Panels are stretched so the grid fills ``target_height_in`` (never shrunk below their natural height);
+    the value + label block is centred vertically in each panel.
 
     Args:
         slide: Target slide.
         specs: ``callout_specs`` output, filled row by row.
         left_in, top_in, width_in: Geometry of the whole grid.
         grid_columns: Callouts per row.
+        target_height_in: Height the whole grid should fill (the table column's height).
 
     Returns:
         Grid height in inches (rows x panel height + gaps between rows).
@@ -1048,8 +1066,16 @@ def draw_callouts(slide, specs: Sequence[Dict[str, Any]], left_in: float, top_in
     # Step 1: one panel height for all (the tallest label decides), so the grid is regular.
     value_height_in = CALLOUT_VALUE_PT * layout.LINE_PITCH_FACTOR / layout.POINTS_PER_INCH
     label_height_in = max(layout.text_height_in([label], callout_width_in - 2 * inset_in) for label in labels)
-    panel_height_in = value_height_in + label_height_in + 2 * inset_in
-    # Step 2: panels row by row.
+    content_height_in = value_height_in + label_height_in
+    natural_panel_height_in = content_height_in + 2 * inset_in
+    # Step 2: stretch the panels so rows x panel + gaps = target; keep the natural height if it is already taller.
+    row_count = -(-len(specs) // grid_columns)  # ceiling division
+    stretched_panel_height_in = (target_height_in - (row_count - 1) * GUTTER_IN) / row_count
+    panel_height_in = max(natural_panel_height_in, stretched_panel_height_in)
+    # Vertical offset that centres the content block: natural top inset plus half of the extra height.
+    content_offset_in = (panel_height_in - content_height_in) / 2
+    print(f"callouts: natural panel {natural_panel_height_in:.2f} in, stretched panel {stretched_panel_height_in:.2f} in")
+    # Step 3: panels row by row.
     for callout_index, (spec, label) in enumerate(zip(specs, labels)):
         row_index, column_index = divmod(callout_index, grid_columns)
         panel_left_in = left_in + column_index * (callout_width_in + GUTTER_IN)
@@ -1057,12 +1083,50 @@ def draw_callouts(slide, specs: Sequence[Dict[str, Any]], left_in: float, top_in
         add_rectangle(slide, panel_left_in, panel_top_in, callout_width_in, panel_height_in, TINT_HEX)
         value = Paragraph(runs=(TextRun(spec["value"], bold=True),), font_pt=CALLOUT_VALUE_PT, align="center",
                           colour_hex=spec["colour"])
-        add_text(slide, panel_left_in + inset_in, panel_top_in + inset_in, callout_width_in - 2 * inset_in,
+        add_text(slide, panel_left_in + inset_in, panel_top_in + content_offset_in, callout_width_in - 2 * inset_in,
                  value_height_in, [value])
-        add_text(slide, panel_left_in + inset_in, panel_top_in + inset_in + value_height_in,
+        add_text(slide, panel_left_in + inset_in, panel_top_in + content_offset_in + value_height_in,
                  callout_width_in - 2 * inset_in, label_height_in, [label])
-    row_count = -(-len(specs) // grid_columns)  # ceiling division
     return row_count * panel_height_in + (row_count - 1) * GUTTER_IN
+
+
+def references_paragraphs() -> List[Paragraph]:
+    """The References heading and the numbered ``REFERENCES``.
+
+    Returns:
+        A bold heading paragraph, then one paragraph per reference numbered by its position in ``REFERENCES``.
+    """
+    paragraphs = [Paragraph(runs=(TextRun("References", bold=True),), font_pt=BODY_PT, colour_hex=NAVY_HEX,
+                            space_after_pt=PARAGRAPH_GAP_PT)]
+    paragraphs += [body([f"[{reference_number}] {reference}"], REFERENCE_PT, CAPTION_HEX, PARAGRAPH_GAP_PT / 2)
+                   for reference_number, reference in enumerate(REFERENCES, start=1)]
+    return paragraphs
+
+
+def references_panel_height_in(width_in: float) -> float:
+    """Height the References panel needs at a given width.
+
+    Args:
+        width_in: Panel width in inches.
+
+    Returns:
+        Text height plus the inset above and below.
+    """
+    inset_in = CARD_PADDING_IN / 2
+    return layout.text_height_in(references_paragraphs(), width_in - 2 * inset_in) + 2 * inset_in
+
+
+def draw_references(slide, left_in: float, top_in: float, width_in: float, height_in: float) -> None:
+    """Draw the References panel: a tinted rectangle with the heading and references, text anchored top.
+
+    Args:
+        slide: Target slide.
+        left_in, top_in, width_in, height_in: Panel geometry (``references_panel_height_in`` gives the minimum height).
+    """
+    inset_in = CARD_PADDING_IN / 2
+    add_rectangle(slide, left_in, top_in, width_in, height_in, TINT_HEX)
+    add_text(slide, left_in + inset_in, top_in + inset_in, width_in - 2 * inset_in, height_in - 2 * inset_in,
+             references_paragraphs(), anchor="top")
 
 
 # ============================================================ page assembly
@@ -1111,8 +1175,9 @@ def build(variant: str, rebuild_figures: bool) -> Path:
         Path of the written .pptx.
 
     Raises:
-        ValueError: When the original slide is not the grid's page size, or the results section does not fit
-            (curves below ``MIN_CURVE_HEIGHT_IN``, or content running into the bottom row).
+        ValueError: When the original slide is not the grid's page size, a banner line or the 3D heading would
+            wrap, or the results section does not fit (curves below ``MIN_CURVE_HEIGHT_IN``, takeaway plus
+            References taller than the 3D row, or content running into the bottom row).
     """
     from pptx import Presentation
     check_measuring_font()
@@ -1186,9 +1251,13 @@ def build(variant: str, rebuild_figures: bool) -> Path:
     table_note_height_in = layout.text_height_in(table_note, table_width_in)
     add_text(slide, inner_left_in, cursor_in + table_height_in + HEADING_GAP_IN, table_width_in, table_note_height_in,
              table_note)
-    callout_height_in = draw_callouts(slide, callout_specs(facts), callout_left_in, cursor_in,
-                                      inner_left_in + inner_width_in - callout_left_in, CALLOUT_GRID_COLUMNS)
-    cursor_in += max(table_height_in + HEADING_GAP_IN + table_note_height_in, callout_height_in) + BLOCK_GAP_IN
+    callout_width_in = inner_left_in + inner_width_in - callout_left_in
+    # The callout grid is stretched to the table column's height (table + note).
+    left_column_height_in = table_height_in + HEADING_GAP_IN + table_note_height_in
+    callout_height_in = draw_callouts(slide, callout_specs(facts), callout_left_in, cursor_in, callout_width_in,
+                                      CALLOUT_GRID_COLUMNS, left_column_height_in)
+    # The row is as tall as its taller column (the grid, if its natural height exceeds the table column).
+    cursor_in += max(left_column_height_in, callout_height_in) + BLOCK_GAP_IN
 
     # Step 4: measure the texts below the curves so the figures can take the rest of the card.
     curve_caption = [body([TextRun("Recall and precision vs occupancy threshold. ", bold=True),
@@ -1196,19 +1265,20 @@ def build(variant: str, rebuild_figures: bool) -> Path:
                            f"{facts.run_count} runs. Dashed lines: thresholds {' and '.join(facts.scored_thresholds)}; "
                            f"the table uses {facts.threshold_text}."],
                           CAPTION_PT, CAPTION_HEX, 0)]
-    takeaway = [body(results_takeaway(facts), BODY_PT, BODY_HEX, 0)]
+    takeaway = results_takeaway(facts)
     caption_height_in = layout.text_height_in(curve_caption, inner_width_in)
     session_label_height_in = SUBHEAD_PT * layout.LINE_PITCH_FACTOR / layout.POINTS_PER_INCH
     bottom_in = results_bottom_in - CARD_PADDING_IN
-    # Height left for the curves row and the bottom row (takeaway, plus the 3D figure in curves_3d).
+    # Height left for the curves row and the bottom row (takeaway and References, plus the 3D figure in curves_3d).
     rows_space_in = bottom_in - cursor_in - (session_label_height_in + 2 * HEADING_GAP_IN + caption_height_in
                                              + BLOCK_GAP_IN)
     if variant == "curves_3d":
         # Curves get a fixed, shorter height; the bottom row takes the rest: the 3D figure with its own legend
-        # under a one-line heading (left), beside a tinted panel holding the takeaway (right).
+        # under a one-line heading (left), beside the takeaway and References panels (right).
         curve_height_in = CURVES_3D_HEIGHT_IN
         bottom_row_height_in = rows_space_in - curve_height_in
         hit_width_in = inner_width_in * HIT_DIFFERENCE_WIDTH_SHARE
+        # Right column: the takeaway panel above the References panel.
         panel_width_in = inner_width_in - hit_width_in - GUTTER_IN
         hit_heading = [Paragraph(runs=(TextRun(f"Where the loss helps (June, threshold {facts.threshold_text}, "
                                                "median runs)", bold=True),),
@@ -1216,13 +1286,22 @@ def build(variant: str, rebuild_figures: bool) -> Path:
         if not layout.fits_on_one_line(hit_heading[0], hit_width_in):
             raise ValueError("3D figure heading does not fit on one line")
         hit_heading_height_in = layout.text_height_in(hit_heading, hit_width_in)
-        panel_height_in = layout.text_height_in(takeaway, panel_width_in - CARD_PADDING_IN) + CARD_PADDING_IN
-        if panel_height_in > bottom_row_height_in:
-            raise ValueError(f"takeaway panel needs {panel_height_in:.2f} in but the 3D row is "
-                             f"{bottom_row_height_in:.2f} in; lower CURVES_3D_HEIGHT_IN or widen the panel")
+        takeaway_needed_height_in = layout.text_height_in(takeaway, panel_width_in - CARD_PADDING_IN) + CARD_PADDING_IN
+        references_height_in = references_panel_height_in(panel_width_in)
+        if takeaway_needed_height_in + BLOCK_GAP_IN + references_height_in > bottom_row_height_in:
+            raise ValueError(f"takeaway panel needs {takeaway_needed_height_in:.2f} in plus gap {BLOCK_GAP_IN:.2f} in "
+                             f"plus references {references_height_in:.2f} in, but the 3D row is "
+                             f"{bottom_row_height_in:.2f} in; lower CURVES_3D_HEIGHT_IN or widen the right column")
     else:
-        bottom_row_height_in = layout.text_height_in(takeaway, inner_width_in - CARD_PADDING_IN) + CARD_PADDING_IN
+        # Takeaway panel (left) beside the References panel (right); both panels share the taller one's height.
+        references_width_in = inner_width_in * REFERENCES_PANEL_WIDTH_SHARE
+        panel_width_in = inner_width_in - references_width_in - GUTTER_IN
+        takeaway_needed_height_in = layout.text_height_in(takeaway, panel_width_in - CARD_PADDING_IN) + CARD_PADDING_IN
+        references_height_in = references_panel_height_in(references_width_in)
+        bottom_row_height_in = max(takeaway_needed_height_in, references_height_in)
         curve_height_in = rows_space_in - bottom_row_height_in
+    print(f"bottom row {bottom_row_height_in:.2f} in: takeaway needs {takeaway_needed_height_in:.2f}, "
+          f"references {references_height_in:.2f}")
     if variant == "curves" and curve_height_in < MIN_CURVE_HEIGHT_IN:
         raise ValueError(f"results section overfull: curves would be {curve_height_in:.2f} in tall "
                          f"(minimum {MIN_CURVE_HEIGHT_IN}); top card column heights "
@@ -1256,13 +1335,19 @@ def build(variant: str, rebuild_figures: bool) -> Path:
                                  rebuild_figures)
         add_picture(slide, png_path.read_bytes(), inner_left_in, hit_top_in, hit_width_in, hit_height_in)
         panel_left_in = inner_left_in + hit_width_in + GUTTER_IN
-        add_rectangle(slide, panel_left_in, row_top_in, panel_width_in, bottom_row_height_in, TINT_HEX)
+        # References panel bottom-aligned with the row; the takeaway panel takes the height above it and the gap.
+        references_top_in = row_top_in + bottom_row_height_in - references_height_in
+        takeaway_panel_height_in = references_top_in - BLOCK_GAP_IN - row_top_in
+        add_rectangle(slide, panel_left_in, row_top_in, panel_width_in, takeaway_panel_height_in, TINT_HEX)
         add_text(slide, panel_left_in + CARD_PADDING_IN / 2, row_top_in, panel_width_in - CARD_PADDING_IN,
-                 bottom_row_height_in, takeaway, anchor="middle")
+                 takeaway_panel_height_in, takeaway, anchor="middle")
+        draw_references(slide, panel_left_in, references_top_in, panel_width_in, references_height_in)
     else:
-        add_rectangle(slide, inner_left_in, row_top_in, inner_width_in, bottom_row_height_in, TINT_HEX)
-        add_text(slide, inner_left_in + CARD_PADDING_IN / 2, row_top_in, inner_width_in - CARD_PADDING_IN,
+        add_rectangle(slide, inner_left_in, row_top_in, panel_width_in, bottom_row_height_in, TINT_HEX)
+        add_text(slide, inner_left_in + CARD_PADDING_IN / 2, row_top_in, panel_width_in - CARD_PADDING_IN,
                  bottom_row_height_in, takeaway, anchor="middle")
+        draw_references(slide, inner_left_in + panel_width_in + GUTTER_IN, row_top_in, references_width_in,
+                        bottom_row_height_in)
 
     # Step 7: speaker notes with the provenance (not printed).
     slide.notes_slide.notes_text_frame.text = (
