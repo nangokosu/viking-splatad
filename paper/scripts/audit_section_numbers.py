@@ -7,6 +7,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SECTION_FILES = [REPO_ROOT / "paper/sec/4_experiments.tex", REPO_ROOT / "paper/sec/5_results.tex"]
+SPLIT_TABLE_FILE = REPO_ROOT / "paper/sec/4_experiments.tex"
 NUMBERS_FILE = REPO_ROOT / "paper/generated/section_numbers.md"
 SPLIT_TABLE_LABEL = "tab:scene-splits"
 
@@ -74,10 +75,11 @@ def main():
     """Audit both section files, print unmatched numbers, exit 1 if any."""
     reported_values = load_reported_values()
     setting_values = {Decimal(value) for value in VERIFIED_SETTING_VALUES.values() if re.fullmatch(r"\d+(?:\.\d+)?", value)}
+    # The split table lives in 4_experiments.tex, but its integers may be quoted in both files.
+    split_values = load_split_table_values(SPLIT_TABLE_FILE.read_text())
+    allowed_values = reported_values | setting_values | split_values
     total_unmatched = 0
     for section_path in SECTION_FILES:
-        split_values = load_split_table_values(section_path.read_text())
-        allowed_values = reported_values | setting_values | split_values
         for line_number, token, line_text in audit_file(section_path, allowed_values):
             total_unmatched += 1
             print(f"{section_path.relative_to(REPO_ROOT)}:{line_number}: {token}   | {line_text}")
