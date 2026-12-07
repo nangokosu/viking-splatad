@@ -2,7 +2,7 @@
 
 Every number in the paper comes from here: it reads reports/gaussian_occupancy/<session>/
 gaussian_occupancy_summary.json and configs/eval.yaml and writes, into paper/generated/,
-table_occupancy.tex, table_lidar.tex, table_camera.tex (tabular bodies) and section_numbers.md.
+table_occupancy.tex, table_lidar.tex, table_camera.tex (complete tabulars) and section_numbers.md.
 """
 
 import argparse
@@ -39,6 +39,13 @@ LIDAR_RENDER_METRICS = [("lidar_render", "chamfer_distance"), ("lidar_render", "
                         ("lidar_render", "depth_median_l2"), ("lidar_render", "depth_mean_rel_l2")]
 SEPARATED_FLAG = "sep"
 OVERLAPPING_FLAG = "ovl"
+# Column spec and header row of each table, copied verbatim from the wrappers in paper/sec/5_results.tex.
+TABLE_LAYOUTS = {
+    "table_occupancy.tex": ("lllccc", "Session & Class & Method & Recall & Precision & IoU \\\\"),
+    "table_lidar.tex": ("llcccccc", "Session & Method & P1 Recall $\\uparrow$ & P1 Precision $\\uparrow$ & Chamfer (mean) $\\downarrow$ & "
+                        "Chamfer (median) $\\downarrow$ & Depth L2 (median) $\\downarrow$ & Depth rel.\\ L2 (mean) $\\downarrow$ \\\\"),
+    "table_camera.tex": ("llccc", "Session & Method & PSNR $\\uparrow$ & SSIM $\\uparrow$ & LPIPS $\\downarrow$ \\\\"),
+}
 CLASS_NAME_ORDER_KEY = "class_names"
 
 
@@ -120,7 +127,7 @@ def comparison_entry(summary: Dict[str, Any], figures: Dict[str, Any], session_i
 
 
 def format_cell(stats: Dict[str, Any]) -> str:
-    """Format a statistics dict as ``$mean$ [$min$, $max$]`` with DECIMALS decimals.
+    """Format a statistics dict as ``$mean$\\,{\\scriptsize[$min$, $max$]}`` with DECIMALS decimals.
 
     Args:
         stats: Dict with mean, min, max.
@@ -128,7 +135,7 @@ def format_cell(stats: Dict[str, Any]) -> str:
         The LaTeX cell text.
     """
     mean, low, high = (f"{stats[name]:.{DECIMALS}f}" for name in ("mean", "min", "max"))
-    return f"${mean}$ [${low}$, ${high}$]"
+    return f"${mean}$\\,{{\\scriptsize[${low}$, ${high}$]}}"
 
 
 def table_rows(figures: Dict[str, Any], summaries: Dict[str, Dict[str, Any]], row_specs: List[Tuple[str, List[str]]], row_label_cells) -> List[str]:
@@ -157,7 +164,7 @@ def table_rows(figures: Dict[str, Any], summaries: Dict[str, Dict[str, Any]], ro
 
 
 def build_tables(figures: Dict[str, Any], summaries: Dict[str, Dict[str, Any]]) -> Dict[str, str]:
-    """Build the three LaTeX table bodies.
+    """Build the three complete LaTeX tabulars.
 
     Args:
         figures: eval.figures settings.
@@ -178,11 +185,18 @@ def build_tables(figures: Dict[str, Any], summaries: Dict[str, Dict[str, Any]]) 
         return [session_name if is_first else "", arm_label]
 
     camera_keys = [f"quality/{group}/{name}" for group, name in CAMERA_METRICS]
-    return {
-        "table_occupancy.tex": "\n".join(table_rows(figures, summaries, occupancy_specs, occupancy_label)) + "\n",
-        "table_lidar.tex": "\n".join(table_rows(figures, summaries, [("lidar", lidar_keys)], method_label)) + "\n",
-        "table_camera.tex": "\n".join(table_rows(figures, summaries, [("camera", camera_keys)], method_label)) + "\n",
+    bodies = {
+        "table_occupancy.tex": table_rows(figures, summaries, occupancy_specs, occupancy_label),
+        "table_lidar.tex": table_rows(figures, summaries, [("lidar", lidar_keys)], method_label),
+        "table_camera.tex": table_rows(figures, summaries, [("camera", camera_keys)], method_label),
     }
+    # Complete tabulars: \input of bare rows would put \midrule after a robust \input and fail with "Misplaced \noalign".
+    complete = {}
+    for file_name, body_rows in bodies.items():
+        column_spec, header_row = TABLE_LAYOUTS[file_name]
+        lines = [f"\\begin{{tabular}}{{{column_spec}}}", "\\toprule", header_row, "\\midrule"] + body_rows + ["\\bottomrule", "\\end{tabular}"]
+        complete[file_name] = "\n".join(lines) + "\n"
+    return complete
 
 
 def number_sheet_metrics(summary: Dict[str, Any], figures: Dict[str, Any]) -> List[Tuple[str, str, str, str, str, bool]]:

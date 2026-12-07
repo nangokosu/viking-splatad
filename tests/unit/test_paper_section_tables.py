@@ -24,8 +24,8 @@ def test_tables_and_sheet_match_summary_json(tmp_path):
     assert tables.main(["--output-dir", str(tmp_path)]) == 0
     key = "obstacles/P2@0.5/recall/pooled"
     may = _arm_metric("may_short_grass", "stock", key)
-    expected_cell = f"${may['mean']:.3f}$ [${may['min']:.3f}$, ${may['max']:.3f}$]"
-    assert expected_cell in (tmp_path / "table_occupancy.tex").read_text().splitlines()[0]
+    expected_cell = f"${may['mean']:.3f}$\\,{{\\scriptsize[${may['min']:.3f}$, ${may['max']:.3f}$]}}"
+    assert expected_cell in (tmp_path / "table_occupancy.tex").read_text().splitlines()[4]
 
     figures = yaml.safe_load((REPO_ROOT / "configs" / "eval.yaml").read_text())["eval"]["figures"]
     summary = json.loads((REPO_ROOT / "reports/gaussian_occupancy/june_tall_grass/gaussian_occupancy_summary.json").read_text())
