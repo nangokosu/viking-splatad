@@ -37,7 +37,6 @@ AGGREGATIONS = {"pooled": "pooled", "mean over objects": "mean"}
 CAMERA_METRICS = [("image", "psnr"), ("image", "ssim"), ("image", "lpips")]
 LIDAR_RENDER_METRICS = [("lidar_render", "chamfer_distance"), ("lidar_render", "median_chamfer_distance"),
                         ("lidar_render", "depth_median_l2"), ("lidar_render", "depth_mean_rel_l2")]
-# Table header names of the lidar-render metrics, in LIDAR_RENDER_METRICS order (rows are column-aligned).
 SEPARATED_FLAG = "sep"
 OVERLAPPING_FLAG = "ovl"
 CLASS_NAME_ORDER_KEY = "class_names"
