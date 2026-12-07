@@ -34,6 +34,9 @@ POSTER_SCRIPT_DIRECTORY = PROJECT_ROOT / "docs" / "proposal" / "poster"
 sys.path.insert(0, str(POSTER_SCRIPT_DIRECTORY))
 import poster_threshold_figure as poster_helpers  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from paper_arm_labels import apply_paper_arm_labels  # noqa: E402
+
 EVAL_CONFIG_PATH = PROJECT_ROOT / "configs" / "eval.yaml"
 MANIFEST_PATH_TEMPLATE = "reports/gaussian_occupancy/figures/{session}/figures_manifest.json"
 DEFAULT_OUTPUT_PATH = PROJECT_ROOT / "paper" / "figures" / "threshold_pr_shared.pdf"
@@ -98,7 +101,7 @@ def load_session_curves(session: str, eval_config: Mapping[str, Any]) -> Tuple[D
     """
     manifest_path = PROJECT_ROOT / MANIFEST_PATH_TEMPLATE.format(session=session)
     manifest = json.loads(manifest_path.read_text())
-    return poster_helpers.parse_threshold_curves(manifest), load_figure_settings(eval_config["eval"])
+    return poster_helpers.parse_threshold_curves(manifest), load_figure_settings(apply_paper_arm_labels(eval_config)["eval"])
 
 
 def shared_y_limits(parsed_by_session: Mapping[str, Mapping[str, Any]]) -> Tuple[float, float]:

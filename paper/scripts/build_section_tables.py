@@ -13,6 +13,9 @@ from typing import Any, Dict, List, Tuple
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from paper_arm_labels import apply_paper_arm_labels  # noqa: E402
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 EVAL_CONFIG_PATH = REPO_ROOT / "configs" / "eval.yaml"
 SUMMARY_PATH_TEMPLATE = "reports/gaussian_occupancy/{session}/gaussian_occupancy_summary.json"
@@ -280,7 +283,9 @@ def main(argument_list: List[str] = None) -> int:
     arguments = parser.parse_args(argument_list)
     try:
         figures, summaries = load_inputs(arguments.repo_root)
-        outputs = build_tables(figures, summaries)
+        # Paper arm labels apply to the tables only; the number sheet keeps the config's labels (its tests grep them).
+        paper_figures = apply_paper_arm_labels({"eval": {"figures": figures}})["eval"]["figures"]
+        outputs = build_tables(paper_figures, summaries)
         outputs["section_numbers.md"] = build_number_sheet(figures, summaries)
     except MissingKeyError as error:
         print(f"ERROR: {error}", file=sys.stderr)

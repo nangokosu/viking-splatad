@@ -1,0 +1,222 @@
+\section{Results}\label{sec:results}
+
+Results follow the order Gaussian occupancy, LiDAR, camera. Every value is
+the mean over five repeats with the observed [min, max] range in brackets.
+Two variants are separated when their ranges are disjoint
+(Sec.~\ref{sec:evaluation}). The ranges reflect GPU nondeterminism at a fixed
+seed in one scene, not seed, data, or site variation.
+
+\subsection{Gaussian Occupancy}\label{sec:res_occupancy}
+
+\begin{table}[t]
+\centering
+\caption{Pooled Gaussian occupancy (P2) at threshold $t=0.5$. Each value is
+the mean over five repeats; brackets show the observed [min, max] repeat
+range. SplatAD baseline: SplatAD as released, trained on camera and LiDAR
+without radar.}
+\label{tab:occupancy}
+\setlength{\tabcolsep}{3pt}
+\resizebox{\linewidth}{!}{\input{generated/table_occupancy}}
+\end{table}
+
+Radar initialization alone does not improve pooled obstacle occupancy. Relative
+to the SplatAD baseline, it decreases pooled obstacle recall from $27.8\%$ to $22.1\%$ in May
+and from $34.2\%$ to $31.2\%$ in June. The repeat ranges are separated in both
+recordings. Radar initialization also decreases precision in May, from
+$83.8\%$ to $81.0\%$ with separated ranges, while the June precision ranges
+overlap.
+
+Adding the opacity loss to radar initialization increases pooled obstacle
+recall in both recordings. Table~\ref{tab:occupancy} shows an increase from
+$27.8\%$ to $37.0\%$ in May and from $34.2\%$ to $38.0\%$ in June. These recall
+gains are separated. The combined method decreases precision in May,
+from $83.8\%$ to $75.8\%$, with separated ranges. In June, precision
+changes from $78.9\%$ to $79.6\%$, with overlapping ranges. IoU increases
+relative to the baseline in both recordings, from $26.4\%$ to $33.1\%$ in May and from
+$31.3\%$ to $34.6\%$ in June, with separated ranges. The combined gain in
+pooled obstacle recall is smaller in June ($+3.8$ pp) than in May ($+9.2$ pp).
+The sessions differ in scored range, annotations, and map, and we do not align
+them, so we do not read this difference as an effect of grass height.
+
+The stricter threshold $t=0.8$ preserves the recall result. The radar opacity
+loss (radar init + loss) improves obstacle recall from $24.4\%$ to $32.6\%$ in May and from
+$30.4\%$ to $33.8\%$ in June, both separated. The May precision trade-off is
+also visible at this threshold, from $86.3\%$ to $77.2\%$ with separated
+ranges.
+
+Table~\ref{tab:occupancy} also reports trunks as their own class. The combined
+method improves pooled trunk recall from $37.5\%$ to $43.3\%$ in May and from
+$43.5\%$ to $46.7\%$ in June. These trunk recall gains are separated at
+$t=0.5$. Trunk precision decreases from $84.9\%$ to $81.1\%$ in May, with
+separated ranges, and changes from $82.8\%$ to $83.4\%$ in June, with
+overlapping ranges.
+
+Radar initialization alone decreases trunk recall to $30.2\%$ in May and
+$41.7\%$ in June. Holding the seed initialization fixed, adding the opacity loss
+improves pooled trunk recall by $13.1$ percentage points in May and $5.0$
+percentage points in June.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{overleaf_figures/threshold_pr_shared.pdf}
+\caption{Pooled obstacle recall (solid) and precision (dashed) as a function
+of the occupancy threshold $t$ at 15 thresholds from 0.2 to 0.9, for May
+(left) and June (right) on one shared axis. Colour marks the variant. Each
+line is the median repeat of its variant, chosen by pooled obstacle P2 recall
+at $t=0.5$, and each band is the min--max over the five repeats. Dotted vertical lines mark
+$t=0.5$ and $t=0.8$.}
+\label{fig:threshold_pr}
+\end{figure*}
+
+Figure~\ref{fig:threshold_pr} shows recall and precision at all 15
+thresholds. In both recordings the recall curves are drawn in the same order
+at the plotted thresholds: radar init + loss above the baseline, and the baseline above
+radar init. In May, the precision curve of radar init + loss is drawn below
+those of the baseline and radar init. In June, the precision curves of the three
+variants lie close together. The figure shows only these curves and their
+ranges.
+
+Figures~\ref{fig:scene_may} and~\ref{fig:scene_june} show, for each variant,
+the median repeat chosen by pooled obstacle P2 recall at $t=0.5$. The top row shows the ground-truth obstacle boxes
+(left) and the hit-difference panel (right). The bottom row shows the SplatAD baseline,
+radar init, and radar init + loss. Green denotes obstacle hits, red denotes
+occupied scored cells outside the labelled boxes (false alarms, which may be
+unlabelled vegetation), and gray denotes missed obstacle cells. In the hit-difference
+panel, blue marks cells hit only by radar init + loss, orange cells hit only
+by the baseline, and dark slate cells hit by both. These renderings are illustrative;
+the comparison between variants rests on the five-repeat ranges above.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{overleaf_figures/may_short_grass_arms_scene_3d.png}
+\caption{May short-grass recording at $t=0.5$, median repeat of each variant
+by pooled obstacle P2 recall (illustrative). Top row: ground-truth scored obstacle boxes, coloured by
+class (left), and hits of radar init + loss versus the SplatAD baseline (right). Bottom row:
+SplatAD baseline, radar init, and radar init + loss. Green is a hit, red an occupied
+cell in the scored neighbourhood outside the labelled obstacle boxes (a false
+alarm, possibly unlabelled vegetation), gray a missed obstacle cell, and light gray context. In the hit-difference
+panel, blue is hit only by radar init + loss, orange only by the baseline, and dark
+slate by both.}
+\label{fig:scene_may}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{overleaf_figures/june_tall_grass_arms_scene_3d.png}
+\caption{June tall-grass recording at $t=0.5$, median repeat of each variant
+by pooled obstacle P2 recall (illustrative). Layout and colours as in Fig.~\ref{fig:scene_may}.}
+\label{fig:scene_june}
+\end{figure*}
+
+Figure~\ref{fig:hit_difference} enlarges the hit-difference panel. It shows
+cells hit only by radar init + loss, cells hit only by the baseline, and cells hit by
+both, in each recording. Both variants hit cells the other misses in each
+recording.
+
+\begin{figure*}[t]
+\centering
+\begin{subfigure}{0.49\textwidth}
+\centering
+\includegraphics[width=\linewidth]{overleaf_figures/may_short_grass_hit_difference_scene.png}
+\caption{May}
+\end{subfigure}
+\hfill
+\begin{subfigure}{0.49\textwidth}
+\centering
+\includegraphics[width=\linewidth]{overleaf_figures/june_tall_grass_hit_difference_scene.png}
+\caption{June}
+\end{subfigure}
+\caption{Obstacle hits of radar init + loss versus the SplatAD baseline at $t=0.5$, median
+repeat of each variant by pooled obstacle P2 recall (illustrative). Blue: hit only by radar init + loss.
+Orange: hit only by the baseline. Dark slate: hit by both.}
+\label{fig:hit_difference}
+\end{figure*}
+
+\subsection{LiDAR}\label{sec:res_lidar}
+
+\begin{table*}[t]
+\centering
+\caption{Rendered LiDAR occupancy (P1, pooled obstacles) and SplatAD LiDAR
+render metrics on the rendered test sweeps. Mean over five repeats with
+[min, max] range. Render-metric columns are as produced by the evaluation. $\uparrow$ higher is better, $\downarrow$ lower
+is better.}
+\label{tab:lidar}
+\setlength{\tabcolsep}{3pt}
+\resizebox{\textwidth}{!}{\input{generated/table_lidar}}
+\end{table*}
+
+Table~\ref{tab:lidar} reports the companion rendered-LiDAR view. The combined
+method changes pooled obstacle P1 recall from $29.9\%$ to $29.8\%$ in May and
+from $32.2\%$ to $32.9\%$ in June. The ranges overlap for these changes.
+Thus, the P2 occupancy gain is not accompanied by a separated improvement in
+rendered-LiDAR occupancy. Radar initialization alone lowers P1 recall relative
+to the baseline, from $29.9\%$ to $27.3\%$ in May and from $32.2\%$ to $31.1\%$ in
+June, with separated ranges. P1 precision of the combined method overlaps with
+the baseline in both recordings. For trunks, the combined method changes P1 recall by
+$-0.3$ pp in May (ranges overlap) and by $+0.7$ pp in June (separated).
+
+The render metrics give a mixed picture. In May, the combined method has a
+lower mean Chamfer distance than the baseline ($0.978$ against $1.039$, separated),
+while the median Chamfer distances overlap. Radar initialization alone has a
+higher mean and median Chamfer distance than the baseline in May (separated). In June,
+the mean Chamfer distance of the combined method ($0.703$) and the baseline ($0.739$)
+overlap, whereas its median Chamfer distance is higher than the baseline's ($1.626$
+against $0.868$, separated). The median L2 depth error of the combined method is
+higher than the baseline's in both recordings ($0.006$ against $0.004$ in May,
+$0.040$ against $0.037$ in June). In June the ranges are separated; in May
+they nearly touch. The June mean relative L2 depth values are on a very
+different scale from May's, so we draw no comparison from this column.
+
+\paragraph{Why the occupancy gain does not reach the LiDAR metrics.}
+A property of SplatAD's LiDAR renderer limits what LiDAR-based metrics can
+show about occluded geometry. Training uses the expected range, whereas
+inference places each rendered point at the median range: the first Gaussian,
+in front-to-back order along the beam, at which transmittance falls below
+$0.5$~\cite{hess2025splatad}. P1 is scored against the cuboids and
+credits a trunk cell only if a rendered point, one per ray, lands in it. If
+grass Gaussians in front of a trunk already drive the beam's transmittance
+below $0.5$, Gaussians behind them do not move the rendered point, and P1 does
+not credit that geometry. The Chamfer and depth metrics additionally compare
+with sweeps recorded through the same grass, whose returns can also end at the
+grass. We did not isolate this effect, and other differences between P1 and P2
+(Eq.~\ref{eq:occupancy}) may also contribute: P1 pools only the rendered test
+sweeps (25 in May, 22 in June; Table~\ref{tab:scene-splits}), whereas P2 reads
+all Gaussians and is more generous per cell (Sec.~\ref{sec:evaluation}). The
+combined variant's higher June median Chamfer distance and higher median L2
+depth error are also consistent with added geometry that the sweeps do not
+support.
+
+\subsection{Camera}\label{sec:res_camera}
+
+\begin{table}[t]
+\centering
+\caption{Held-out camera metrics over test and guard frames. Mean over five
+repeats with [min, max] range.}
+\label{tab:camera}
+\setlength{\tabcolsep}{3pt}
+\resizebox{\linewidth}{!}{\input{generated/table_camera}}
+\end{table}
+
+Table~\ref{tab:camera} reports held-out camera quality. In May, the combined
+method lowers LPIPS from $0.637$ to $0.602$ (separated; lower is better) and
+lowers SSIM from $0.535$ to $0.523$ (separated) and PSNR from $18.215$ to
+$18.118$ (ranges overlap). In June, LPIPS goes from $0.688$ to $0.635$
+(separated), SSIM from $0.413$ to $0.408$ (separated), and PSNR from $15.917$
+to $15.887$ (ranges overlap). The SSIM differences are small. Radar
+initialization alone decreases PSNR and SSIM and increases LPIPS in May, all
+separated. In June it decreases SSIM and increases LPIPS with separated
+ranges, while the PSNR ranges overlap.
+
+\subsection{Ablation Study}
+The ablation separates radar initialization from continued opacity
+supervision. Initialization alone decreases recall and provides no precision
+benefit. The same initialization followed by the radar opacity loss improves
+recall and IoU in both recordings and lowers May precision. The gain comes
+with the loss, not with the initialization alone. With one scene and no control
+for the anchor source, we cannot attribute the change to radar information
+rather than to the added opacity term.
+
+The experiment does not establish whether individual seed Gaussians survive
+optimization or whether other Gaussians acquire opacity near the anchors. It
+also does not establish which surfaces the additional occupied volume belongs
+to.

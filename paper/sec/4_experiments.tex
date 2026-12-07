@@ -1,0 +1,202 @@
+\section{Analysis and Experiments}\label{sec:evaluation}
+
+\subsection{Experimental Setup}
+We ask whether radar improves obstacle reconstruction across a forest
+scene, with trunks reported as their own class. We fit the three variants in
+Sec.~\ref{sec:method} independently to each grass condition: the SplatAD
+baseline (SplatAD as released, trained on camera and LiDAR without radar),
+radar initialization, and radar initialization with the radar opacity loss. Within a
+recording, all variants use the same camera and LiDAR frames, poses,
+optimization budget, and evaluation masks. We score both the final Gaussian
+representation and LiDAR sweeps rendered at held-out poses. Five runs per
+variant and recording yield 30 fits. Repeats share a random seed but can
+differ because of GPU training nondeterminism. Each recording has its own
+map and annotations, so seasonal differences are interpreted within the
+limits of a single site. Sec.~\ref{sec:results} reports Gaussian occupancy
+first, then LiDAR, then camera results.
+
+\subsection{Dataset}
+We selected three consecutive bag chunks from each of two 2024 Viking
+Hill recordings~\cite{kubelka2026viking} by inspecting the route for a
+stand with visible trunks in May and tall grass in June. May chunks
+7--9 and June chunks 20--22 cover the same gravel-path area. The robot
+carries an RGB camera, a 32-beam Ouster LiDAR, and a Hugin A3 imaging
+radar~\cite{kubelka2026viking}. We undistort images and crop to valid
+pixels using the updated intrinsics. We use the supplied deskewed LiDAR
+sweeps, normalize reflectivity using the 99th percentile, remove ego
+returns, and preserve recorded no-return rays for ray-drop supervision.
+Odometry and session-specific extrinsics place the sensors in a common
+metric frame within each recording. Timestamped radar positions and
+Doppler velocities yield the training anchors described in
+Sec.~\ref{sec:method}. The session's oriented cuboids supply evaluation
+labels for trunks, rocks, and bushes or small trees.
+
+We hold out approximately every tenth LiDAR sweep and the nearest camera
+frame at each selected time. An evenly spaced subset of about 10\% of
+these held-out instants is rendered after training. The remaining
+held-out frames are guard frames. Like test frames, they are never used
+for training, and they serve two purposes. First, they enlarge the held-out
+set for training-time validation and the camera metrics, which use test and
+guard frames together, without the cost of rendering and scoring every
+held-out frame after training; the LiDAR renders and the P1 and LiDAR render
+metrics use the test frames only. Second, because no run has trained on
+them, they can be rendered later from the saved checkpoints without
+retraining. Because held-out frames interleave with training frames,
+held-out performance measures interpolation along the recorded route. Table~\ref{tab:scene-splits} gives the actual counts from
+the timestamp-based split records shared by all variants.
+
+\begin{table}[t]
+\centering
+\caption{Scene A split counts. Each camera sample is one image and each
+LiDAR sample is one sweep.}
+\label{tab:scene-splits}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llrrrr}
+\toprule
+Session & Sensor & Train & Guard & Test & Total\\
+\midrule
+May & Camera & 2160 & 216 & 25 & 2401\\
+May & LiDAR  & 2171 & 216 & 25 & 2412\\
+June & Camera & 1938 & 193 & 22 & 2153\\
+June & LiDAR  & 1946 & 194 & 22 & 2162\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Implementation Details}
+Each run uses one NVIDIA RTX A6000, Python 3.10.12, PyTorch 2.0.1, and
+CUDA 11.8. The training recipe pins NeuRAD Studio at revision
+8ba9b511 and its SplatAD rasterizer at 6e31ad76.
+Each update processes one image or one LiDAR sweep. We run 20,001
+iterations (steps 0--20,000), retain SplatAD's default optimizer groups and
+30,000-step scheduling horizon, evaluate the held-out set every 400
+steps, and checkpoint every 2,000. The seed is 42 for all runs. The
+repeat campaign uses the same stopping step in both seasons.
+
+The camera objective combines an $L_1$ colour residual (weight 0.8)
+and $1-\mathrm{SSIM}$ (0.2)~\cite{hess2025splatad,wang2004ssim}.
+The LiDAR objective weights trimmed absolute range error by 0.1,
+intensity mean squared error by 1, line-of-sight opacity by 0.1, and
+ray-drop binary cross-entropy by 0.1. The range loss excludes the largest
+5\% of residuals. Range, intensity, and line-of-sight supervision use
+returned rays, while the drop classifier also sees recorded misses.
+The MCMC scale and opacity penalties have weights 0.001 and 0.005,
+respectively~\cite{hess2025splatad,kheradmand2024mcmc}. The two radar
+variants share their session's anchor artifact and SplatAD's default
+seed-opacity setting. Only the combined variant adds the fixed-anchor loss, using
+the 0.95 gate quantile and step-zero weight calibration in
+Sec.~\ref{sec:method}.
+
+\subsection{Evaluation Metrics}
+\paragraph{Scored cells.}
+We voxelize the Viking Hill cuboids~\cite{kubelka2026viking} at an edge
+length of 0.522\,m (half the median annotated trunk width). A cell is
+positive if its centre lies inside a target cuboid. For each class we
+expand each side of its boxes horizontally by half the class's median
+footprint width, keeping their heights fixed. We score cells in the
+union of these neighborhoods that lie within the session's scored LiDAR
+range and within $\pm44.8^\circ$ vertical field of view of at least one
+recorded sweep. The scored range is the 99.99\% quantile of the
+session's LiDAR return ranges: 56.18\,m in May and 40.18\,m in June. The
+primary obstacle group combines trunks, rocks, and bushes or small trees
+and excludes cells belonging to other annotated classes. We also report
+each constituent class. A predicted cell just outside a box can contain
+real, unlabelled vegetation, so precision measures agreement with the
+cuboids.
+
+\paragraph{Gaussian occupancy (P2).}
+We adapt the transmittance product of Gaussian
+splatting~\cite{kerbl2023gaussians,hess2025splatad} to a voxel score.
+Gaussian $k$ contributes to cell $v$ with centre $\mathbf{c}_v$
+the opacity
+\begin{equation}
+\alpha_{kv}=
+\begin{cases}
+a_k & \text{if } \boldsymbol{\mu}_k \in v,\\
+a_k\exp\!\left(-\tfrac{1}{2}d_{kv}^{2}\right) & \text{if } \boldsymbol{\mu}_k \notin v,\ d_{kv}\leq 3,\\
+0 & \text{otherwise,}
+\end{cases}
+\label{eq:alpha}
+\end{equation}
+with Mahalanobis distance
+$d_{kv}^{2}=(\mathbf{c}_v-\boldsymbol{\mu}_k)^{\top}
+\boldsymbol{\Sigma}_k^{-1}(\mathbf{c}_v-\boldsymbol{\mu}_k)$.
+The peak rule in the first case captures thin Gaussians that fall between
+cell centres. The occupancy score and the occupied set at threshold $t$ are
+\begin{equation}
+p_v = 1-\prod_{k}\bigl(1-\alpha_{kv}\bigr),
+\qquad
+O_t=\{v : p_v\geq t\}.
+\label{eq:occupancy}
+\end{equation}
+We use $t=0.5$ for the main analysis, check $t=0.8$, and plot precision
+and recall at 15 thresholds from 0.2 to 0.9 in steps of 0.05. Let $N$ be
+the scored cells and $G\subseteq N$ the cells whose centre lies inside an
+obstacle box; cells inside boxes of other annotated, non-obstacle classes
+are excluded. Then
+\begin{equation}
+\begin{gathered}
+\mathrm{recall}=\frac{|O_t\cap G|}{|G|},\;
+\mathrm{precision}=\frac{|O_t\cap G|}{|O_t\cap N|},\\
+\mathrm{IoU}=\frac{|O_t\cap G|}{|(O_t\cup G)\cap N|}.
+\end{gathered}
+\label{eq:metrics}
+\end{equation}
+Higher values indicate better agreement. Scores are pooled: we sum cells
+over all objects, then divide.
+
+Along a ray, the $\alpha$-blending weights
+$\alpha_i\prod_{j<i}(1-\alpha_j)$ sum to $1-\prod_i(1-\alpha_i)$, because
+weight $i$ equals $T_{i-1}-T_i$ for transmittance $T_i=\prod_{j\leq i}(1-\alpha_j)$
+and the sum telescopes. SplatAD places a rendered LiDAR point at the median
+range, the first Gaussian where $T_i<0.5$~\cite{hess2025splatad}. The
+score $p_v$ reuses this accumulation and the 0.5 value per cell, is
+independent of Gaussian order, and evaluates the 3D Gaussian rather than
+its projected 2D footprint. It is more generous than any single ray
+through a cell, because the peaks of several Gaussians in one cell count
+fully. We apply the same rule to every variant.
+
+\paragraph{LiDAR.}
+For rendered LiDAR occupancy (P1), we pool test sweeps in map coordinates.
+A cell is occupied if it contains a valid rendered point whose ray
+accumulated at least 0.5 opacity. We use these points before applying the
+learned ray-drop gate, and score them with the same $G$, $N$, and
+Eq.~\eqref{eq:metrics}. The scored space is defined from all recorded
+sweeps, whereas P1 uses only the rendered test sweeps. On rendered test sweeps, we also report SplatAD's
+mean and median Chamfer distances between point sets, median L2 depth
+error, and mean relative L2 depth error~\cite{hess2025splatad}. These
+measure point-set and range agreement, respectively. Each is averaged
+over scans for which it is available, and lower values are better.
+
+\paragraph{Camera.}
+At the latest held-out evaluation step common to all three image
+metrics, we report peak signal-to-noise ratio (PSNR, in dB),
+structural similarity (SSIM), and Learned Perceptual Image Patch
+Similarity (LPIPS) across test and guard images. PSNR measures
+pixel error ($-10\log_{10}\mathrm{MSE}$ for unit-range RGB), SSIM
+compares local brightness, contrast, and structure, and LPIPS measures
+distance in learned feature space. Higher PSNR and SSIM and lower
+LPIPS indicate closer image agreement~\cite{hore2010metrics,wang2004ssim,zhang2018lpips}.
+
+\paragraph{Statistics.}
+For every metric we report the mean over the five repeats with the
+observed [min, max] range. We call a difference between two variants
+separated when their ranges are disjoint. The comparison is descriptive
+and unpaired; we make no significance claims.
+
+\subsection{Baselines}
+The SplatAD baseline is SplatAD~\cite{hess2025splatad} as released,
+trained on camera and LiDAR with its own losses and no radar input. We
+supply the forest camera and LiDAR observations through the same data
+parser, training budget, and splits used by all variants, so the baseline
+differs from the radar variants only in the absence of radar. Its
+initialization includes camera-coloured LiDAR seeds; the model then
+optimizes Gaussians through its two sensor renderers. The
+radar-initialization ablation is our extension: it appends static Gaussians
+to the baseline's initial population once and trains with the baseline's
+losses. Comparing this variant with the baseline tests the effect of the
+extra initialization, including its additional primitives. Comparing the
+combined variant with the initialization ablation holds those starting
+inputs fixed and tests the additional effect of persistent opacity
+supervision. Both comparisons use the same final checkpoint step and
+timestamp-defined evaluation set.
