@@ -33,6 +33,8 @@ VERIFIED_SETTING_VALUES = {
     "loss_weight_intensity": "1", "loss_weight_los_opacity": "0.1", "loss_weight_ray_drop": "0.1",
     "range_loss_trimmed_pct": "5", "mcmc_scale_weight": "0.001", "mcmc_opacity_weight": "0.005",
     "radar_gate_quantile": "0.95", "step_zero_ssim_unit": "10",
+    # configs/sessions/may_short_grass.yaml line 1 (recording year) and line 72 (intensity_percentile: 99.0)
+    "recording_year": "2024", "intensity_percentile": "99",
 }
 VERIFIED_IDENTIFIERS = [VERIFIED_SETTING_VALUES[key] for key in
                         ("neurad_studio_revision", "rasterizer_revision", "python_version")]
