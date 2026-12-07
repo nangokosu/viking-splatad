@@ -18,7 +18,7 @@ Plan: `docs/PLAN.md`. SplatAD internals: `docs/research/splatad_extension_points
 `AGENTS.md` is a symlink to this file, so Claude Code and Codex read the same rules. Edit `CLAUDE.md` only; `tests/test_agent_instructions_sync.py` fails if the two ever differ. The skills live in `.claude/skills/`; `.agents/skills` is a symlink to it for Codex.
 
 ## General code rules (every language, every contributor and agent)
-1. **Comments:** a docstring per function (purpose, params, return, in the language's doc-comment convention); inline step-by-step comments through the logic; the math or algorithm explained where used (formulas, invariants, complexity). Precise and concise: no restating obvious code, no filler.
+1. **Comments:** the math or algorithm explained where used (formulas, invariants, complexity). Precise and concise: no restating obvious code, no filler. Docstrings and inline step comments are not required.
 2. **Names:** unambiguous and descriptive of the role. No single-letter or vague names (`i`, `s`, `tmp`, `x`), loop indices included: `row_index`, not `i`.
 3. **Values:** every number is computed, measured or derived from config/data, never hardcoded or guessed. When a hardcoded value is truly unavoidable, a comment justifies it.
 4. **Bash:** simple single or `&&`/`;`-chained commands rather than `for`/`while`/`if` constructs when an equivalent simpler form exists.
