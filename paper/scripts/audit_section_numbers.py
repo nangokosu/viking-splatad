@@ -1,12 +1,16 @@
-"""One-off audit: every number in paper/sec/4_experiments.tex and 5_results.tex must be
-traceable to paper/generated/section_numbers.md or to a named verified setting value."""
+"""One-off audit: every number in paper/sec/4_experiments.tex, 5_results.tex and 6_future_work.tex
+must be traceable to paper/generated/section_numbers.md or to a named verified setting value."""
 import re
 import sys
 from decimal import Decimal
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SECTION_FILES = [REPO_ROOT / "paper/sec/4_experiments.tex", REPO_ROOT / "paper/sec/5_results.tex"]
+SECTION_FILES = [
+    REPO_ROOT / "paper/sec/4_experiments.tex",
+    REPO_ROOT / "paper/sec/5_results.tex",
+    REPO_ROOT / "paper/sec/6_future_work.tex",
+]
 SPLIT_TABLE_FILE = REPO_ROOT / "paper/sec/4_experiments.tex"
 NUMBERS_FILE = REPO_ROOT / "paper/generated/section_numbers.md"
 SPLIT_TABLE_LABEL = "tab:scene-splits"

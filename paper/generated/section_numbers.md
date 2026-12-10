@@ -468,12 +468,6 @@ may_short_grass | - | quality | - | lidar_render/depth_median_l2 | radar init + 
 may_short_grass | - | quality | - | lidar_render/depth_median_l2 | radar init − stock | gap +0.000 | ovl
 may_short_grass | - | quality | - | lidar_render/depth_median_l2 | radar init + loss − stock | gap +0.001 | sep
 may_short_grass | - | quality | - | lidar_render/depth_median_l2 | radar init + loss − radar init | gap +0.001 | sep
-may_short_grass | - | quality | - | lidar_render/depth_mean_rel_l2 | stock | mean 0.277, std 0.122, min 0.169, max 0.477
-may_short_grass | - | quality | - | lidar_render/depth_mean_rel_l2 | radar init | mean 0.125, std 0.012, min 0.117, max 0.145
-may_short_grass | - | quality | - | lidar_render/depth_mean_rel_l2 | radar init + loss | mean 0.137, std 0.010, min 0.127, max 0.151
-may_short_grass | - | quality | - | lidar_render/depth_mean_rel_l2 | radar init − stock | gap -0.153 | sep
-may_short_grass | - | quality | - | lidar_render/depth_mean_rel_l2 | radar init + loss − stock | gap -0.141 | sep
-may_short_grass | - | quality | - | lidar_render/depth_mean_rel_l2 | radar init + loss − radar init | gap +0.012 | ovl
 june_tall_grass | obstacles | P1 | pooled | recall | stock | mean 0.322 (32.2%), std 0.003 (0.3%), min 0.319 (31.9%), max 0.327 (32.7%)
 june_tall_grass | obstacles | P1 | pooled | recall | radar init | mean 0.311 (31.1%), std 0.003 (0.3%), min 0.308 (30.8%), max 0.314 (31.4%)
 june_tall_grass | obstacles | P1 | pooled | recall | radar init + loss | mean 0.329 (32.9%), std 0.003 (0.3%), min 0.326 (32.6%), max 0.333 (33.3%)
@@ -942,9 +936,3 @@ june_tall_grass | - | quality | - | lidar_render/depth_median_l2 | radar init + 
 june_tall_grass | - | quality | - | lidar_render/depth_median_l2 | radar init − stock | gap +0.004 | sep
 june_tall_grass | - | quality | - | lidar_render/depth_median_l2 | radar init + loss − stock | gap +0.003 | sep
 june_tall_grass | - | quality | - | lidar_render/depth_median_l2 | radar init + loss − radar init | gap -0.001 | ovl
-june_tall_grass | - | quality | - | lidar_render/depth_mean_rel_l2 | stock | mean 103.530, std 2.783, min 100.682, max 107.194
-june_tall_grass | - | quality | - | lidar_render/depth_mean_rel_l2 | radar init | mean 99.787, std 7.653, min 91.515, max 109.958
-june_tall_grass | - | quality | - | lidar_render/depth_mean_rel_l2 | radar init + loss | mean 111.345, std 5.044, min 106.803, max 119.471
-june_tall_grass | - | quality | - | lidar_render/depth_mean_rel_l2 | radar init − stock | gap -3.743 | ovl
-june_tall_grass | - | quality | - | lidar_render/depth_mean_rel_l2 | radar init + loss − stock | gap +7.815 | ovl
-june_tall_grass | - | quality | - | lidar_render/depth_mean_rel_l2 | radar init + loss − radar init | gap +11.558 | ovl

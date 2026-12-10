@@ -2,7 +2,7 @@
 
 \subsection{Experimental Setup}
 We ask whether radar improves obstacle reconstruction across a forest
-scene, with trunks reported as their own class. We fit the three variants in
+scene. We fit the three variants in
 Sec.~\ref{sec:method} independently to each grass condition: the SplatAD
 baseline (SplatAD as released, trained on camera and LiDAR without radar),
 radar initialization, and radar initialization with the radar opacity loss. Within a
@@ -38,7 +38,7 @@ held-out frames are guard frames. Like test frames, they are never used
 for training, and they serve two purposes. First, they enlarge the held-out
 set for training-time validation and the camera metrics, which use test and
 guard frames together, without the cost of rendering and scoring every
-held-out frame after training; the LiDAR renders and the P1 and LiDAR render
+held-out frame after training; the LiDAR renders, the rendered-LiDAR occupancy, and the LiDAR render
 metrics use the test frames only. Second, because no run has trained on
 them, they can be rendered later from the saved checkpoints without
 retraining. Because held-out frames interleave with training frames,
@@ -99,12 +99,11 @@ range and within $\pm44.8^\circ$ vertical field of view of at least one
 recorded sweep. The scored range is the 99.99\% quantile of the
 session's LiDAR return ranges: 56.18\,m in May and 40.18\,m in June. The
 primary obstacle group combines trunks, rocks, and bushes or small trees
-and excludes cells belonging to other annotated classes. We also report
-each constituent class. A predicted cell just outside a box can contain
+and excludes cells belonging to other annotated classes. A predicted cell just outside a box can contain
 real, unlabelled vegetation, so precision measures agreement with the
 cuboids.
 
-\paragraph{Gaussian occupancy (P2).}
+\paragraph{Gaussian occupancy.}
 We adapt the transmittance product of Gaussian
 splatting~\cite{kerbl2023gaussians,hess2025splatad} to a voxel score.
 Gaussian $k$ contributes to cell $v$ with centre $\mathbf{c}_v$
@@ -157,15 +156,18 @@ through a cell, because the peaks of several Gaussians in one cell count
 fully. We apply the same rule to every variant.
 
 \paragraph{LiDAR.}
-For rendered LiDAR occupancy (P1), we pool test sweeps in map coordinates.
+For rendered-LiDAR occupancy, we pool test sweeps in map coordinates.
 A cell is occupied if it contains a valid rendered point whose ray
 accumulated at least 0.5 opacity. We use these points before applying the
 learned ray-drop gate, and score them with the same $G$, $N$, and
 Eq.~\eqref{eq:metrics}. The scored space is defined from all recorded
-sweeps, whereas P1 uses only the rendered test sweeps. On rendered test sweeps, we also report SplatAD's
-mean and median Chamfer distances between point sets, median L2 depth
-error, and mean relative L2 depth error~\cite{hess2025splatad}. These
-measure point-set and range agreement, respectively. Each is averaged
+sweeps, whereas rendered-LiDAR occupancy uses only the rendered test sweeps. On rendered test sweeps, we also report SplatAD's
+Chamfer distance between the rendered and recorded point sets for two
+renders, the expected-range render used in training and the median-range
+render used at inference (Sec.~\ref{sec:res_lidar}), and the median over
+rays of the squared range error of the expected-range
+render~\cite{hess2025splatad}. These measure point-set and range
+agreement, respectively. Each is averaged
 over scans for which it is available, and lower values are better.
 
 \paragraph{Camera.}

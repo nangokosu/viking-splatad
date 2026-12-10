@@ -23,8 +23,8 @@ DEFAULT_OUTPUT_DIR = REPO_ROOT / "paper" / "generated"
 
 # Session id -> display name in the tables; rows run in this order (May then June).
 SESSION_DISPLAY_NAMES = {"may_short_grass": "May", "june_tall_grass": "June"}
-# Table class id -> table label (the two classes shown in table_occupancy.tex).
-TABLE_CLASS_LABELS = {"obstacles": "Obstacles", "tree_trunk": "Trunks"}
+# Table class id -> table label. Only "obstacles" is shown in table_occupancy.tex; the tree_trunk class is not in the paper tables.
+TABLE_CLASS_LABELS = {"obstacles": "Obstacles"}
 # The binding P2 threshold of the paper tables (configs/eval.yaml p2_thresholds, 0.5 = even odds).
 TABLE_THRESHOLD_KEY = "P2@0.5"
 # Decimals in every table cell and number-sheet value (one precision, so cells never drift from the source).
@@ -39,14 +39,14 @@ AGGREGATIONS = {"pooled": "pooled", "mean over objects": "mean"}
 # Quality metrics (not fractions) as (group, name) under the summary's "quality" key.
 CAMERA_METRICS = [("image", "psnr"), ("image", "ssim"), ("image", "lpips")]
 LIDAR_RENDER_METRICS = [("lidar_render", "chamfer_distance"), ("lidar_render", "median_chamfer_distance"),
-                        ("lidar_render", "depth_median_l2"), ("lidar_render", "depth_mean_rel_l2")]
+                        ("lidar_render", "depth_median_l2")]
 SEPARATED_FLAG = "sep"
 OVERLAPPING_FLAG = "ovl"
 # Column spec and header row of each table, copied verbatim from the wrappers in paper/sec/5_results.tex.
 TABLE_LAYOUTS = {
-    "table_occupancy.tex": ("lllccc", "Session & Class & Method & Recall & Precision & IoU \\\\"),
-    "table_lidar.tex": ("llcccccc", "Session & Method & P1 Recall $\\uparrow$ & P1 Precision $\\uparrow$ & Chamfer (mean) $\\downarrow$ & "
-                        "Chamfer (median) $\\downarrow$ & Depth L2 (median) $\\downarrow$ & Depth rel.\\ L2 (mean) $\\downarrow$ \\\\"),
+    "table_occupancy.tex": ("llccc", "Session & Method & Recall & Precision & IoU \\\\"),
+    "table_lidar.tex": ("llccccc", "Session & Method & Recall $\\uparrow$ & Precision $\\uparrow$ & Chamfer, expected range $\\downarrow$ & "
+                        "Chamfer, median range $\\downarrow$ & Depth sq.\\ err.\\ (median) $\\downarrow$ \\\\"),
     "table_camera.tex": ("llccc", "Session & Method & PSNR $\\uparrow$ & SSIM $\\uparrow$ & LPIPS $\\downarrow$ \\\\"),
 }
 CLASS_NAME_ORDER_KEY = "class_names"
@@ -179,7 +179,7 @@ def build_tables(figures: Dict[str, Any], summaries: Dict[str, Dict[str, Any]]) 
                        for class_name in TABLE_CLASS_LABELS]
 
     def occupancy_label(session_name, class_name, arm_label, is_first):
-        return [session_name if is_first else "", TABLE_CLASS_LABELS[class_name], arm_label]
+        return [session_name if is_first else "", arm_label]
 
     lidar_keys = [f"obstacles/P1/{metric}/pooled" for metric in ("recall", "precision")]
     lidar_keys += [f"quality/{group}/{name}" for group, name in LIDAR_RENDER_METRICS]
