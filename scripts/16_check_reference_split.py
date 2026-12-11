@@ -3,7 +3,7 @@
 The split is deterministic, so anyone who re-creates a session's bag data (``scripts/03_extract.py``
 with the session YAML's pinned ``window.chunk_files``) must get the split of the reference run. This
 rebuilds the split from the dataset with the SESSION CONFIG values (the same values
-``scripts/slurm/submit_run.py`` passes to the dataparser) and compares it, frame by ``timestamp_ns``,
+``scripts/run_variant.py`` passes to the dataparser) and compares it, frame by ``timestamp_ns``,
 with ``configs/reference_splits/<session>.json``.
 
 Usage:

@@ -1,4 +1,4 @@
-"""add_missing_points reaches the Slurm job: session config -> submit_run.py -> splatad_run.sbatch.
+"""add_missing_points reaches the Slurm job: session config -> run_variant.py -> splatad_run.sh.
 
 The flag lives in configs/sessions/<session>.yaml (splatad.add_missing_points). A dataset can be
 named differently from its session (may_chunks0_1_smoke was extracted with may_short_grass), so
@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from tests.unit.test_slurm_submit import PROJECT_ROOT, load_submit_module
+from tests.unit.test_run_profiles import PROJECT_ROOT, load_submit_module
 
 
 def write_session(config_directory: Path, session_name: str, flag) -> None:
@@ -82,17 +82,17 @@ def test_job_environment_exports_the_flag_as_a_tyro_boolean(flag):
     profile_settings = {"seed": 1, "max_num_iterations": 1, "steps_per_save": 1,
                         "render_pose_source": "test", "render_downscale_factor": 1}
     job_environment = submit_module.build_job_environment(
-        profile_settings, "s", "run", "a" * 40, "/w/stage", {"env_prefix": "/w/stage/envs/x"},
+        profile_settings, "s", "run", "a" * 40, Path("/code"), Path("/data"), Path("/runs"),
         add_missing_points=flag)
     assert job_environment["ADD_MISSING_POINTS"] == str(flag)
 
 
-def test_sbatch_requires_the_flag_and_passes_it_to_the_dataparser():
-    """Static check of splatad_run.sbatch: required, recorded in job_info, given to viking-data."""
-    sbatch_text = (PROJECT_ROOT / "scripts" / "slurm" / "splatad_run.sbatch").read_text()
-    required_block = sbatch_text[sbatch_text.index("for required_variable in"):sbatch_text.index("; do")]
+def test_run_script_requires_the_flag_and_passes_it_to_the_dataparser():
+    """Static check of splatad_run.sh: required, recorded in job_info, given to viking-data."""
+    run_script_text = (PROJECT_ROOT / "scripts" / "run" / "splatad_run.sh").read_text()
+    required_block = run_script_text[run_script_text.index("for required_variable in"):run_script_text.index("; do")]
     assert "ADD_MISSING_POINTS" in required_block
-    train_command = sbatch_text[sbatch_text.index("ns-train splatad"):sbatch_text.index("TRAIN_END_SECONDS=")]
+    train_command = run_script_text[run_script_text.index("ns-train splatad"):run_script_text.index("TRAIN_END_SECONDS=")]
     assert '--add-missing-points "$ADD_MISSING_POINTS"' in train_command
-    job_info_block = sbatch_text[sbatch_text.index("for exported_variable in"):]
+    job_info_block = run_script_text[run_script_text.index("for exported_variable in"):]
     assert "ADD_MISSING_POINTS" in job_info_block[:job_info_block.index("; do")]

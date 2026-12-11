@@ -1,6 +1,6 @@
 """Run-to-run reproducibility switches for SplatAD training (applied in-process, no env rebuild).
 
-Same seed alone does not reproduce a run (see ``scripts/slurm/splatad_run.sbatch``). Two sources
+Same seed alone does not reproduce a run (see ``scripts/run/splatad_run.sh``). Two sources
 are removable and are switched off here; the third is not:
 
 1. **RNG race (removed).** neurad's lidar cache draws ``torch.randperm`` from the one global
@@ -20,7 +20,7 @@ are removable and are switched off here; the third is not:
    would fix that, so runs agree closely at first and then diverge slowly.
 
 Everything is gated by ``VIKING_DETERMINISTIC=1`` (exported by the training step of
-``splatad_run.sbatch``), so renders and tests are unaffected unless they opt in.
+``splatad_run.sh``), so renders and tests are unaffected unless they opt in.
 """
 
 import concurrent.futures

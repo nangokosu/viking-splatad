@@ -14,10 +14,7 @@
     "T2",
     "T20",
     "T21",
-    "T22",
     "T23",
-    "T24",
-    "T25",
     "T26",
     "T27",
     "T28",
@@ -39,7 +36,6 @@
     "T43",
     "T45",
     "T46",
-    "T47",
     "T49",
     "T5",
     "T50",
@@ -76,15 +72,6 @@
     "T7c",
     "T8",
     "T81",
-    "T82",
-    "T83",
-    "T84",
-    "T85",
-    "T86",
-    "T87",
-    "T88",
-    "T89",
-    "T90",
     "T94",
     "T95",
     "T9a",
@@ -148,20 +135,8 @@
       "qualified_name": "viking_splatad.dataset.splits.linspace_train_eval_split"
     },
     {
-      "id": "T22",
-      "qualified_name": "viking_splatad.align.time_sync.estimate_time_offset"
-    },
-    {
       "id": "T23",
       "qualified_name": "viking_splatad.extract.radar.radar_cloud_to_array"
-    },
-    {
-      "id": "T24",
-      "qualified_name": "viking_splatad.align.time_sync.fit_radar_drift_model"
-    },
-    {
-      "id": "T25",
-      "qualified_name": "viking_splatad.align.spatial_check.project_lidar_to_image"
     },
     {
       "id": "T26",
@@ -246,10 +221,6 @@
     {
       "id": "T46",
       "qualified_name": "viking_splatad.eval.detection.neighbourhood_point_precision"
-    },
-    {
-      "id": "T47",
-      "qualified_name": "viking_splatad.viz.radar_bev.bev_pixels"
     },
     {
       "id": "T49",
@@ -394,42 +365,6 @@
     {
       "id": "T81",
       "qualified_name": "viking_splatad.eval.voxel_occupancy.peak_alpha_voxel_occupancy"
-    },
-    {
-      "id": "T82",
-      "qualified_name": "viking_splatad.export.supersplat_ply.write_supersplat_ply"
-    },
-    {
-      "id": "T83",
-      "qualified_name": "viking_splatad.export.supersplat_ply.rotations_to_quaternions_wxyz"
-    },
-    {
-      "id": "T84",
-      "qualified_name": "viking_splatad.export.spherical_harmonics.fit_sh_coefficients"
-    },
-    {
-      "id": "T85",
-      "qualified_name": "viking_splatad.export.splatad_colours.bake_gaussian_colours"
-    },
-    {
-      "id": "T86",
-      "qualified_name": "viking_splatad.export.crop.observed_bounds_from_lidar"
-    },
-    {
-      "id": "T87",
-      "qualified_name": "viking_splatad.export.crop.corridor_crop_mask"
-    },
-    {
-      "id": "T88",
-      "qualified_name": "viking_splatad.export.viewer_frame.map_to_viewer_frame"
-    },
-    {
-      "id": "T89",
-      "qualified_name": "viking_splatad.export.viewer_frame.viewer_to_map_points"
-    },
-    {
-      "id": "T90",
-      "qualified_name": "viking_splatad.export.viewer_frame.rotate_directions_to_viewer"
     },
     {
       "id": "T94",

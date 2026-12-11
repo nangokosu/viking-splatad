@@ -12,7 +12,7 @@ SplatAD's frame selection has no randomness. ``ADDataParser._generate_dataparser
     3. With ``test_block_core_fraction = c < 1`` (``VikingHillDataParser``), only the central
        c of each block stays test; the block's outer frames become ``guard`` frames, in neither
        split (T62): never trained on, never rendered. config.yml records c.
-    4. Render-only jobs (scripts/slurm/render_only.sbatch) set ``render_frame_selection_file`` in a
+    4. Render-only configs set ``render_frame_selection_file`` in a
        copy of a finished run's config.yml: the ``test``/``eval`` split is then exactly the requested
        guard frames (T66) instead of the cores. Train (and ``val``) never change.
     Alternatively ``test_split_method = "shared_interleaved"`` replaces steps 2-3: every ~1/(1-f)-th
@@ -576,7 +576,7 @@ def frame_indices_of_paths(frame_paths: Sequence[Path]) -> np.ndarray:
 
 
 def load_render_frame_selection(selection_path: Path) -> Dict[str, List[int]]:
-    """Read the frame indices of a render-only job's ``selection.json`` (written by submit_run.py render).
+    """Read the frame indices of a render-only job's ``selection.json``.
 
     Args:
         selection_path: JSON file with at least ``{"camera": [frame indices], "lidar": [...]}``;

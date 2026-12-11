@@ -2,7 +2,7 @@
 
 The rendered lidar (``08``) shows only what a sensor sees first; this export holds every static
 Gaussian of the model, so the P2 occupancy grid can be compared with the GT cuboid grid without
-the visibility limit (docs/research/evaluation_caveats.md §5).
+the visibility limit.
 
 Steps:
     1. Pick the latest ``step-*.ckpt`` in ``<train dir>/nerfstudio_models`` (the one ``08`` renders).
@@ -11,10 +11,9 @@ Steps:
        or dataset is needed. ns-train does not write it for SplatAD (trainer.py:288-292 skips
        FullImagesLidarDataManager); ``08_render_lidar_pointcloud.py`` does, so 08 runs first.
     4. Decode and move the Gaussians to the map frame (T56) and write the npz
-       (keys: viking_splatad.eval.gaussian_occupancy.GAUSSIANS_NPZ_KEYS, see
-       runs/RUN_FOLDER_GLOSSARY.md).
+       (keys: viking_splatad.eval.gaussian_occupancy.GAUSSIANS_NPZ_KEYS).
 
-Needs torch, so it runs in the SplatAD environment: as a job step (scripts/slurm/splatad_run.sbatch)
+Needs torch, so it runs in the SplatAD environment: as a job step (scripts/run/splatad_run.sh)
 or in the Docker image on a fetched run. CPU only.
 
 Usage:

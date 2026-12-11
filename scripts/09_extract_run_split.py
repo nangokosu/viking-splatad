@@ -29,9 +29,9 @@ Outputs, in ``<run dir>``:
     split_frames.csv  one row per frame: sensor, kind, split, frame_index, timestamp_ns, time_s, file.
 
 Usage:
-    # Locally, after `submit_run.py fetch <run_id>` (dataset default: data/intermediate/<SESSION>):
+    # Locally, after copying the run folder to runs/<run_id> (dataset default: data/intermediate/<SESSION>):
     uv run python scripts/09_extract_run_split.py --run-dir runs/<run_id>
-    # On the cluster (the last step of splatad_run.sbatch, after every render):
+    # On the cluster (the last step of splatad_run.sh, after every render):
     python scripts/09_extract_run_split.py --run-dir <run dir> --dataset-dir <stage>/data/<session>
 
 Exit code 0 when the record was written; 1 when the renders disagree with the rebuilt split or the
@@ -71,12 +71,12 @@ from viking_splatad.splatad.viking_conversions import open_dataset_view
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # Local dataset location used by the converter (README "Outputs": data/intermediate/<session>/).
 DEFAULT_DATASET_PARENT = PROJECT_ROOT / "data" / "intermediate"
-# Version of the split.json layout; bump when keys change (documented in runs/RUN_FOLDER_GLOSSARY.md).
+# Version of the split.json layout; bump when keys change.
 SPLIT_RECORD_SCHEMA = "viking-splatad/run-split/2"
 # Output file names inside the run folder.
 SPLIT_JSON_NAME = "split.json"
 SPLIT_CSV_NAME = "split_frames.csv"
-# job_info.txt keys this script needs (written by scripts/slurm/splatad_run.sbatch).
+# job_info.txt keys this script needs (written by scripts/run/splatad_run.sh).
 REQUIRED_JOB_INFO_KEYS = ("RUN_ID", "SESSION", "DATASET_START_FRACTION", "DATASET_END_FRACTION", "RENDER_POSE_SOURCE")
 # job_info.txt key appended only after the last render step (lidar) succeeded: proof of a complete run.
 RENDERS_COMPLETE_JOB_INFO_KEY = "lidar_render_elapsed_s"

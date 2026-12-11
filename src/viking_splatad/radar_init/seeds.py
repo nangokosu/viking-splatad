@@ -19,7 +19,7 @@ from viking_splatad.splatad.viking_conversions import load_lidar_sweep
 UNPAINTED_CAMERA_STAMP_NS = -1
 
 # Candidate frames tried per camera when the caller gives no count: the single nearest frame. The
-# configured value (configs/radar/loss_only.yaml: paint_frames_per_camera) overrides this.
+# configured value (configs/radar/radar_anchors.yaml: paint_frames_per_camera) overrides this.
 DEFAULT_PAINT_FRAMES_PER_CAMERA = 1
 
 # Cap on the anchors x train-frames time-distance matrix held at once (elements); anchors are

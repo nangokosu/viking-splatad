@@ -1,21 +1,20 @@
-"""Tests of the submit-time reference split guard (scripts/slurm/submit_run.py).
+"""Tests of the run-time reference split guard (viking_splatad.run.profiles).
 
 The gates' dataset check (scripts/16) rebuilds the split with the session YAML values; the job uses the
 profile's values where a profile overrides them. The guard compares the job's effective settings with the
 session's committed record: a mismatch is refused unless a reason is given (firm, not locked).
 
 Not a registered transform (no T-number). Expected values come from the session YAMLs and the committed
-records, never from the code under test. Nothing touches git, ssh or the cluster (``run_command`` is faked).
+records, never from the code under test. Nothing touches git or the GPU.
 """
 
-import datetime
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Dict
 
 import pytest
 
-from tests.unit.test_slurm_submit import load_submit_module, make_fake_cluster
+from tests.unit.test_run_profiles import load_submit_module
 from viking_splatad.config import load_session_config
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -23,18 +22,10 @@ SESSION_CONFIG_DIRECTORY = PROJECT_ROOT / "configs" / "sessions"
 COMMITTED_RECORD_PATHS = sorted((PROJECT_ROOT / "configs" / "reference_splits").glob("*.json"))
 # Profile keys that change the split a job uses (window, train fraction, render fraction).
 SPLIT_OVERRIDE_PROFILE_KEYS = ("window_start_seconds", "window_seconds", "train_fraction", "test_render_fraction")
-# The example session of the end-to-end tests: it has a committed record and a smoke-overriding profile.
+# The example session of the guard tests: it has a committed record.
 EXAMPLE_SESSION = "may_short_grass"
-# Synthetic recording span (s) so the smoke profile's window does not read a real dataset.
-SYNTHETIC_SPAN = (5.0, 205.0)
-EXAMPLE_STAGE_ROOT = "/w/example/user/viking-splatad"
-# Job id the fake cluster's sbatch prints (make_fake_cluster).
-FAKE_JOB_ID = "4242"
-# A git SHA-1 is 20 bytes = 40 hex characters; any 40-character string stands in for HEAD.
-GIT_SHA_HEX_LENGTH = 40
-EXAMPLE_FULL_SHA = "a" * GIT_SHA_HEX_LENGTH
-# Arbitrary fixed submission time (only fixes the run id; no assertion depends on its value).
-EXAMPLE_SUBMIT_TIME = datetime.datetime(2026, 11, 6, tzinfo=datetime.timezone.utc)
+# Suffix of the camera-loss June profiles.
+CAMERA_PROFILE_SUFFIX = "_cam"
 
 
 def session_reference_settings(session: str) -> Dict[str, object]:
@@ -139,7 +130,10 @@ def test_committed_reference_profile_and_session_yaml_match_the_record(record_pa
     submit_module = load_submit_module()
     record = json.loads(record_path.read_text())
     profile = reference_profile_of_record(record)
-    profile_settings = submit_module.load_slurm_config()["profiles"][profile]
+    profiles = submit_module.load_profiles_config()["profiles"]
+    # June's record names the lidar-only core profile, which configs/profiles.yaml no longer carries;
+    # its camera-loss successor (same split keys) stands in.
+    profile_settings = profiles[profile if profile in profiles else f"{profile}{CAMERA_PROFILE_SUFFIX}"]
     # The reference profile uses the session's own split (no override), so a collaborator's variant of it does too.
     assert [key for key in SPLIT_OVERRIDE_PROFILE_KEYS if key in profile_settings] == []
     # With no override the job's settings are the session YAML's; they must be the record's.
@@ -150,98 +144,3 @@ def test_committed_reference_profile_and_session_yaml_match_the_record(record_pa
 def test_may_and_june_both_have_committed_records():
     """The two Scene A sessions are both guarded."""
     assert {path.stem for path in COMMITTED_RECORD_PATHS} >= {"may_short_grass", "june_tall_grass"}
-
-
-def prepare_gated_submit(monkeypatch, tmp_path, record_settings: Dict[str, object]) -> Tuple[Any, List[List[str]]]:
-    """Fake cluster with a built environment, gates passing, and a temporary record for EXAMPLE_SESSION.
-
-    Args:
-        monkeypatch: pytest fixture.
-        tmp_path: pytest temporary directory.
-        record_settings: Settings of the temporary record.
-
-    Returns:
-        (the loaded submit module with the fakes installed, the list that records every issued command).
-    """
-    submit_module = load_submit_module()
-    issued_commands: List[List[str]] = []
-    marker_text = f"env_prefix={EXAMPLE_STAGE_ROOT}/envs/splatad-x\nbuilt_utc=t\n"
-    monkeypatch.setattr(submit_module, "run_command",
-                        make_fake_cluster(EXAMPLE_FULL_SHA, EXAMPLE_STAGE_ROOT, marker_text, issued_commands))
-    monkeypatch.setattr(submit_module, "run_gates", lambda session: None)
-    monkeypatch.setattr(submit_module, "read_committed_file", lambda git_sha, relative_path: b"x")
-    monkeypatch.setattr(submit_module, "SUBMITTED_LEDGER_PATH", tmp_path / "submitted.tsv")
-    monkeypatch.setattr(submit_module, "dataset_time_span", lambda session_dir: SYNTHETIC_SPAN)
-    # The dataset's manifest fraction is the session YAML's (scripts/16 checks that on the real data).
-    monkeypatch.setattr(submit_module, "dataset_train_fraction",
-                        lambda session, intermediate_root=None: record_settings["train_fraction"])
-    monkeypatch.setattr(submit_module, "REFERENCE_SPLIT_DIRECTORY", tmp_path / "reference_splits")
-    write_record(tmp_path / "reference_splits", EXAMPLE_SESSION, record_settings)
-    return submit_module, issued_commands
-
-
-def sbatch_was_issued(issued_commands: List[List[str]]) -> bool:
-    """Whether any recorded command is a remote sbatch.
-
-    Args:
-        issued_commands: Commands recorded by the fake cluster.
-
-    Returns:
-        True iff an ``ssh ... sbatch ...`` command was issued.
-    """
-    return any(command[0] == "ssh" and " sbatch " in f" {command[-1]} " for command in issued_commands)
-
-
-def test_gated_submit_of_an_overriding_profile_is_refused_before_the_run_dir_exists(monkeypatch, tmp_path):
-    """smoke overrides window and fractions -> GateFailure, no run dir, no sbatch, no ledger row."""
-    submit_module, issued_commands = prepare_gated_submit(
-        monkeypatch, tmp_path, session_reference_settings(EXAMPLE_SESSION))
-    with pytest.raises(submit_module.GateFailure, match="reference record"):
-        submit_module.submit_run(submit_module.load_slurm_config(), EXAMPLE_SESSION, "smoke", skip_gates=False)
-    assert not sbatch_was_issued(issued_commands)
-    # Resolving the stage root may mkdir the stage root itself (idempotent); the run dir must not be made.
-    assert not any(command[0] == "ssh" and f"{EXAMPLE_STAGE_ROOT}/runs/" in command[-1] for command in issued_commands)
-    assert not (tmp_path / "submitted.tsv").exists()
-
-
-def test_gated_submit_of_an_overriding_profile_with_a_reason_is_submitted(monkeypatch, tmp_path):
-    """The same run with --allow-split-change reaches sbatch."""
-    submit_module, issued_commands = prepare_gated_submit(
-        monkeypatch, tmp_path, session_reference_settings(EXAMPLE_SESSION))
-    job_id, _ = submit_module.submit_run(
-        submit_module.load_slurm_config(), EXAMPLE_SESSION, "smoke", skip_gates=False,
-        now_utc=EXAMPLE_SUBMIT_TIME,
-        allow_split_change_reason="short debugging window")
-    assert job_id == FAKE_JOB_ID and sbatch_was_issued(issued_commands)
-
-
-def test_gated_submit_of_the_reference_profile_passes_the_guard(monkeypatch, tmp_path):
-    """may_scene_a uses the session's split -> no reason needed, the job is submitted."""
-    submit_module, issued_commands = prepare_gated_submit(
-        monkeypatch, tmp_path, session_reference_settings(EXAMPLE_SESSION))
-    job_id, _ = submit_module.submit_run(
-        submit_module.load_slurm_config(), EXAMPLE_SESSION, "may_scene_a", skip_gates=False,
-        now_utc=EXAMPLE_SUBMIT_TIME)
-    assert job_id == FAKE_JOB_ID and sbatch_was_issued(issued_commands)
-
-
-def test_skipping_the_gates_for_a_guarded_session_warns(monkeypatch, tmp_path, capsys):
-    """skip_gates on a session with a record -> submitted, but a warning says the split is unchecked."""
-    submit_module, issued_commands = prepare_gated_submit(
-        monkeypatch, tmp_path, session_reference_settings(EXAMPLE_SESSION))
-    submit_module.submit_run(submit_module.load_slurm_config(), EXAMPLE_SESSION, "smoke", skip_gates=True,
-                             now_utc=EXAMPLE_SUBMIT_TIME)
-    assert sbatch_was_issued(issued_commands)
-    assert "NOT checked" in capsys.readouterr().out
-
-
-def test_submit_cli_passes_the_reason_through(monkeypatch):
-    """`submit ... --allow-split-change R` hands R to submit_run."""
-    submit_module = load_submit_module()
-    received_arguments: Dict[str, object] = {}
-    monkeypatch.setattr(submit_module, "submit_run",
-                        lambda config, session, profile, skip_gates, allow_split_change_reason=None:
-                        received_arguments.update(reason=allow_split_change_reason))
-    assert submit_module.main(["submit", "--session", EXAMPLE_SESSION, "--profile", "smoke",
-                               "--allow-split-change", "why"]) == 0
-    assert received_arguments == {"reason": "why"}

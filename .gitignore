@@ -4,8 +4,7 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 third_party/
-runs/*
-!runs/RUN_FOLDER_GLOSSARY.md
+runs/
 *.tar
 
 # macOS Finder metadata

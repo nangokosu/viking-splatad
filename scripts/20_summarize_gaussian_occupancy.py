@@ -1,6 +1,6 @@
-"""Compare the arms of one session over their repeats: whole-scene P1 and P2 from scripts/19 (PLAN §5).
+"""Compare the arms of one session over their repeats: whole-scene P1 and P2 from scripts/19.
 
-Runs are grouped into arms by the Slurm profile they were submitted with (``runs/submitted.tsv``);
+Runs are grouped into arms by the profile they were started with (``runs/submitted.tsv``);
 every run of a profile is a repeat of that arm. Before anything is pooled:
 - every run must be of ``--session`` and its split must equal the committed reference record
   ``configs/reference_splits/<session>.json`` (CLAUDE.md rule 12; ``--allow-split-change`` lets a
@@ -62,7 +62,7 @@ RUN_REPORT_RELATIVE_PATH = Path("eval") / "gaussian_occupancy.json"
 RUN_CELLS_RELATIVE_PATH = Path("eval") / "gaussian_occupancy_cells.npz"
 SPLIT_JSON_NAME = "split.json"
 REFERENCE_SPLIT_RELATIVE_DIR = Path("configs") / "reference_splits"
-# Outside runs/: submit_run.py clean treats every folder in runs/ as a run.
+# Outside runs/: every folder in runs/ is treated as a run.
 DEFAULT_OUTPUT_RELATIVE_DIR = Path("reports") / "gaussian_occupancy"
 SUMMARY_JSON_NAME = "gaussian_occupancy_summary.json"
 SUMMARY_MARKDOWN_NAME = "gaussian_occupancy_summary.md"

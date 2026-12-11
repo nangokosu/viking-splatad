@@ -28,7 +28,7 @@ from viking_splatad.labels.cuboids import Cuboid
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 EVAL_SCRIPT_PATH = PROJECT_ROOT / "scripts" / "13_eval_semantic_occupancy.py"
-# Class ids of the labels file (PLAN §5): 1 trunk, 3 rock.
+# Class ids of the labels file: 1 trunk, 3 rock.
 TRUNK_CLASS_ID, ROCK_CLASS_ID = 1, 3
 
 

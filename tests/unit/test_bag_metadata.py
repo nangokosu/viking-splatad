@@ -87,6 +87,7 @@ def test_select_bag_chunks_boundaries_and_order():
     assert everything == [name for name, _, _ in chunk_windows]
 
 
+@pytest.mark.real_data
 @pytest.mark.covers("T1")
 def test_select_bag_chunks_on_real_metadata_shape():
     """Window inside chunk 0 of the real May bag (first chunk covers ~99.8 s) selects only it."""

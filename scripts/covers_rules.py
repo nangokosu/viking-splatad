@@ -1,7 +1,6 @@
 """Shared static rules for `@pytest.mark.covers("T<n>")` markers.
 
-Used by tests/test_traceability.py (the enforcing meta-test) and scripts/affected_tests.py (the
-selector), so both read a covers marker identically. Everything here is pure AST analysis: no test
+Used by tests/test_traceability.py (the enforcing meta-test). Everything here is pure AST analysis: no test
 file is imported or run.
 
 A covering test counts only when it is a genuine test of the registered function:

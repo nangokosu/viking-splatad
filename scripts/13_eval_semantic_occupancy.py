@@ -1,4 +1,4 @@
-"""Score a run's rendered test lidar against its session's GT cuboids (PLAN §5 P1, T45/T46/T67/T68).
+"""Score a run's rendered test lidar against its session's GT cuboids (P1, T45/T46/T67/T68).
 
 Plug and play: give it any fetched run folder (or one of its render-only jobs with ``--rerender``)
 whose lidar renders exist. Everything else is derived from the run's own records:
@@ -79,7 +79,7 @@ REPORT_JSON_NAME = "semantic_occupancy.json"
 REPORT_MARKDOWN_NAME = "semantic_occupancy.md"
 # Pictures of the scored poses (scripts/15) next to the report.
 VIZ_OUTPUT_DIR_NAME = "viz"
-# Point sets scored, binding one first (PLAN §5 P1: ungated is binding, gated reported beside it).
+# Point sets scored, binding one first (ungated is binding, gated reported beside it).
 POINT_SET_NAMES = ("ungated", "gated")
 # Markdown header of the per-class table (columns in the order class_table_rows writes them).
 CLASS_TABLE_HEADER = [

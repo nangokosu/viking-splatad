@@ -1,10 +1,13 @@
 {
   "deselected_by_marker": {
-    "count": 8,
+    "count": 11,
     "nodeids": [
-      "tests/integration/test_align_report.py::test_real_may_dataset_alignment_report",
       "tests/integration/test_fetch_chunk.py::test_real_zenodo_listing_and_header",
+      "tests/integration/test_gt_scripts.py::test_extract_real_may_labels",
       "tests/integration/test_pipeline_real.py::test_real_may_chunk0_first_seconds",
+      "tests/unit/test_bag_metadata.py::test_select_bag_chunks_on_real_metadata_shape",
+      "tests/unit/test_figure_runs.py::test_real_ledger_campaign_counts",
+      "tests/unit/test_ouster_patch.py::test_patch_applies_to_real_checkout_source_if_present",
       "tests/unit/test_pyvista_scene.py::test_every_real_cuboid_wireframe_has_its_own_edge_lengths",
       "tests/unit/test_pyvista_scene.py::test_neighbourhood_crop_keeps_exactly_the_points_in_the_grown_boxes",
       "tests/unit/test_pyvista_scene.py::test_pooled_maps_reproduce_the_reports_voxel_counts_per_class",

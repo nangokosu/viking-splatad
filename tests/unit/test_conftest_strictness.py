@@ -151,15 +151,3 @@ def test_missing_allowlist_fails_a_whole_default_run(tmp_path):
     build_project(tmp_path, {"test_a.py": PASSING_TEST}, allowlist=None)
     assert run_pytest(tmp_path).returncode != 0
 
-
-def test_allowlist_writer_script_builds_the_documented_document():
-    """scripts/write_exclusions_allowlist.py turns node-id lines into count + ids and keeps the one allowed skip."""
-    script_path = Path(__file__).resolve().parents[2] / "scripts" / "write_exclusions_allowlist.py"
-    listing = "tests/b.py::test_b\ntests/a.py::test_a[1]\ntests/a.py::test_a[1]\n\n2 tests collected\n"
-    completed = subprocess.run([sys.executable, str(script_path)], input=listing, capture_output=True, text=True)
-    document = json.loads(completed.stdout)
-    assert document["deselected_by_marker"] == {
-        "count": 2, "nodeids": ["tests/a.py::test_a[1]", "tests/b.py::test_b"]}
-    assert document["xfailed"] == []
-    assert [entry["nodeid"] for entry in document["skipped"]] == [
-        "tests/test_traceability.py::test_all_planned_transforms_implemented"]

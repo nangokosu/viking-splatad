@@ -167,9 +167,9 @@ def test_render_comparison_reports_missing_and_unexpected_stems(tmp_path):
 
 def make_completed_run(tmp_path: Path, start_fraction: float, end_fraction: float, train_fraction: float,
                        config_fields: str = "", record_train_fraction: bool = True) -> tuple:
-    """A successful run on a synthetic camera+lidar dataset, as splatad_run.sbatch leaves it.
+    """A successful run on a synthetic camera+lidar dataset, as splatad_run.sh leaves it.
 
-    Writes the dataset, a job_info.txt in the sbatch's format (indented block included, with the
+    Writes the dataset, a job_info.txt in the run script's format (indented block included, with the
     lidar-render key appended last), config.yml, and correct renders for both splits (file names
     from build_run_split, which the T58/T59 tests above pin from first principles).
 

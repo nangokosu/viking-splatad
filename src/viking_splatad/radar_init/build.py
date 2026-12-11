@@ -1,6 +1,6 @@
-"""Build immutable radar anchor artifacts on a Slurm CPU node, without touching baseline inputs.
+"""Build immutable radar anchor artifacts offline, without touching baseline inputs.
 
-Schema /1 is loss-only; schema /2 adds camera-painted anchor colours for Gaussian initialisation.
+Schema /1 carries no colours (unpainted); schema /2 adds camera-painted anchor colours for Gaussian initialisation.
 """
 
 import json
@@ -155,9 +155,9 @@ def measure_clock(records, fields, view, lidar_frames, motion, options):
     return report
 
 
-def build_loss_only_artifact(dataset_directory: Path, session_config: dict, split_settings: dict,
+def build_unpainted_artifact(dataset_directory: Path, session_config: dict, split_settings: dict,
                              options: dict, destination: Path, calibration=None):
-    """Build the unpainted (schema /1) loss-only anchor artifact; see ``build_radar_anchor_artifact``.
+    """Build the unpainted (schema /1) anchor artifact; see ``build_radar_anchor_artifact``.
 
     Args:
         dataset_directory, session_config, split_settings, options, destination, calibration:
@@ -182,7 +182,7 @@ def build_radar_anchor_artifact(dataset_directory: Path, session_config: dict, s
         calibration: Optional independently measured report; None measures a train-safe local fit.
         paint_seed_colours: True paints each anchor from the nearest unobstructed train camera frame
             and writes schema /2 (``rgb``, ``painting`` record, ``gaussian_initialization`` true);
-            False writes the loss-only schema /1 unchanged.
+            False writes the unpainted schema /1 unchanged.
 
     Returns:
         Artifact summary after checksum/split/source/frame validation and atomic publication.

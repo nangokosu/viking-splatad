@@ -10,10 +10,10 @@ import json
 
 import pytest
 
-from tests.unit.test_loss_only_artifact import synthetic_artifact
+from tests.unit.test_unpainted_artifact import synthetic_artifact
 from viking_splatad.contract.splatad_contract import validate_radar_inputs
 from viking_splatad.radar_init.artifact import load_verified_anchors
-from viking_splatad.radar_init.build import build_loss_only_artifact
+from viking_splatad.radar_init.build import build_unpainted_artifact
 
 
 def build_artifact_in_differently_named_folder(tmp_path):
@@ -30,7 +30,7 @@ def build_artifact_in_differently_named_folder(tmp_path):
     # The premise of every test below: folder name and extraction session differ.
     assert dataset_directory.name != extraction_session
     artifact_directory = tmp_path / "anchors"
-    build_loss_only_artifact(dataset_directory, session_config, settings, options, artifact_directory, calibration)
+    build_unpainted_artifact(dataset_directory, session_config, settings, options, artifact_directory, calibration)
     return artifact_directory, dataset_directory, settings, extraction_session
 
 
@@ -73,7 +73,7 @@ def test_artifact_with_a_session_tag_other_than_the_manifest_is_refused(tmp_path
 
 
 def test_contract_passes_when_named_by_the_dataset_folder(tmp_path):
-    """Scripts 06/07 and submit_run's gates pass the dataset folder name to the contract."""
+    """Scripts 06/07 and run_variant's gates pass the dataset folder name to the contract."""
     artifact_directory, dataset_directory, settings, _ = build_artifact_in_differently_named_folder(tmp_path)
     report = validate_radar_inputs(artifact_directory, dataset_directory.name, dataset_directory, settings,
                                    require_seed_colours=False)

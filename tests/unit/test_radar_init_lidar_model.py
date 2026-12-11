@@ -335,8 +335,8 @@ def test_combined_model_diagnostics_report_the_appended_seed_count(monkeypatch, 
     assert record["gaussian_count"] == len(STOCK_OPACITY_LOGITS) + len(ANCHOR_MEANS)
 
 
-def test_loss_only_model_diagnostics_still_report_zero_added(monkeypatch, tmp_path):
-    """The loss-only model appends nothing, so its record keeps radar_gaussians_added == 0."""
+def test_base_loss_model_diagnostics_still_report_zero_added(monkeypatch, tmp_path):
+    """The base LiDAR-loss model appends nothing, so its record keeps radar_gaussians_added == 0."""
     import torch
     from nerfstudio.models.splatad import SplatADModel
     from viking_splatad.splatad.radar_lidar_model import RadarLidarSplatADModel, RadarLidarSplatADModelConfig

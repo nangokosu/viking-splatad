@@ -1,6 +1,6 @@
 """Gaussians of a trained SplatAD run in the map frame, for occupancy evaluation (P2, T56).
 
-PLAN §5 P2 scores the model's own Gaussians against the GT cuboid grid, without rendering, so a
+P2 scores the model's own Gaussians against the GT cuboid grid, without rendering, so a
 trunk hidden behind grass Gaussians still counts. This module is the numpy-only half of T56:
 
     * pick the Gaussian parameters out of a checkpoint's ``pipeline`` state dict
@@ -9,8 +9,7 @@ trunk hidden behind grass Gaussians still counts. This module is the numpy-only 
       rotation from the normalised (w, x, y, z) quaternion, Σ = R·diag(std)²·Rᵀ
       (gsplat ``_quat_scale_to_covar_preci``, ``quat_to_rotmat``; splatad.py:980-981);
     * move them from the dataparser frame to the map frame with the same inverse(w2m) as T50;
-    * save them as ``gaussians.npz`` (keys in GAUSSIANS_NPZ_KEYS, documented in
-      runs/RUN_FOLDER_GLOSSARY.md).
+    * save them as ``gaussians.npz`` (keys in GAUSSIANS_NPZ_KEYS).
 
 Reading the ``.ckpt`` needs torch, so ``scripts/10_export_gaussians.py`` does that in the SplatAD
 environment and hands plain numpy arrays to this module.
@@ -39,7 +38,7 @@ DDP_KEY_PREFIX = "module."
 GAUSS_PARAM_NAMES = ("means", "scales", "quats", "opacities", "id")
 # nerfstudio checkpoint names, step-<zero-padded step>.ckpt (trainer.py:513).
 CHECKPOINT_NAME_PATTERN = re.compile(r"^step-(\d+)\.ckpt$")
-# Keys of gaussians.npz. runs/RUN_FOLDER_GLOSSARY.md documents each one (a test keeps the two in
+# Keys of gaussians.npz. Each key is listed here (a test keeps the two in
 # sync), and save_gaussians_npz refuses to write any other key set.
 GAUSSIANS_NPZ_KEYS = (
     "means", "covariances", "axis_std", "opacities", "dataparser_transform", "checkpoint_step",
@@ -281,7 +280,7 @@ def save_gaussians_npz(output_path: Path, gaussians: MapFrameGaussians, datapars
         "dataparser_transform": np.asarray(dataparser_transform, dtype=np.float32)[:3, :],
         "checkpoint_step": np.int64(checkpoint_step),
     }
-    # Step 2: runs/RUN_FOLDER_GLOSSARY.md documents exactly GAUSSIANS_NPZ_KEYS.
+    # Step 2: the record holds exactly GAUSSIANS_NPZ_KEYS.
     if set(record) != set(GAUSSIANS_NPZ_KEYS):
         raise ValueError(f"npz keys {sorted(record)} differ from GAUSSIANS_NPZ_KEYS")
     # Step 3: write the compressed archive.

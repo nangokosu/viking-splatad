@@ -8,7 +8,7 @@ from scipy.spatial import cKDTree
 
 from viking_splatad.registry import transform
 
-# PLAN section 5 defines alpha evaluation inside each three-sigma ellipsoid.
+# The P2 spec defines alpha evaluation inside each three-sigma ellipsoid.
 SIGMA_EXTENT = 3.0
 
 

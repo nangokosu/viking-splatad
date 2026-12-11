@@ -1,8 +1,8 @@
-"""Regression tests for the code-review findings on the Slurm wiring of the six radar runs.
+"""Regression tests for the code-review findings on the wiring of the six radar runs.
 
-Covers ``scripts/slurm/submit_run.py``, ``scripts/slurm/splatad_run.sbatch`` and
+Covers ``viking_splatad.run.profiles``, ``scripts/run/splatad_run.sh`` and
 ``scripts/07_build_radar_seeds.py``. Expected values come from the committed ``configs/`` and from
-first principles, never from the code under test. Nothing touches ssh, git or the cluster.
+first principles, never from the code under test. Nothing touches git or the GPU.
 """
 
 import ast
@@ -16,28 +16,24 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from tests.unit.test_radar_variant_sbatch import (
-    RUN_SBATCH_PATH, method_environment, parse_records, run_selection)
-from tests.unit.test_reference_split_submit_guard import (
-    EXAMPLE_SESSION, EXAMPLE_SUBMIT_TIME, prepare_gated_submit, sbatch_was_issued,
-    session_reference_settings)
-from tests.unit.test_slurm_submit import load_submit_module
+from tests.unit.test_radar_variant_run_script import (
+    RUN_RUN_SCRIPT_PATH, method_environment, parse_records, run_selection)
+from tests.unit.test_run_profiles import load_submit_module
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-SUBMIT_SCRIPT_PATH = REPOSITORY_ROOT / "scripts" / "slurm" / "submit_run.py"
+PROFILES_MODULE_PATH = REPOSITORY_ROOT / "src" / "viking_splatad" / "run" / "profiles.py"
 BUILD_SCRIPT_PATH = REPOSITORY_ROOT / "scripts" / "07_build_radar_seeds.py"
 SESSION_CONFIG_DIRECTORY = REPOSITORY_ROOT / "configs" / "sessions"
 # Sessions of the six radar runs, each with one init and one init_loss run profile.
 RADAR_SESSIONS = ("may_short_grass", "june_tall_grass")
-# A radar-variant profile of EXAMPLE_SESSION (anchored on may_scene_a_radar_init) and a loss-only profile.
-VARIANT_PROFILE = "may_radar_init_smoke"
+# A radar-variant profile of may_short_grass.
+VARIANT_PROFILE = "may_scene_a_radar_init_loss"
 VARIANT_ANCHOR_PROFILE = "may_scene_a_radar_init"
-LOSS_ONLY_PROFILE = "june_loss_only"
 
 
 @pytest.fixture(scope="module")
 def submit_module():
-    """The submit_run module, loaded once from its file path."""
+    """The run_variant module, loaded once from its file path."""
     return load_submit_module()
 
 
@@ -64,14 +60,14 @@ def make_code_root(tmp_path, slurm_config):
 
     Args:
         tmp_path: Pytest temporary directory.
-        slurm_config: Parsed (possibly edited) ``slurm.yaml`` mapping.
+        slurm_config: Parsed (possibly edited) ``profiles.yaml`` mapping.
 
     Returns:
-        The code root; ``configs/slurm.yaml`` and ``configs/sessions/`` exist under it.
+        The code root; ``configs/profiles.yaml`` and ``configs/sessions/`` exist under it.
     """
     code_root = tmp_path / "code_root"
     (code_root / "configs").mkdir(parents=True)
-    (code_root / "configs" / "slurm.yaml").write_text(yaml.safe_dump(slurm_config))
+    (code_root / "configs" / "profiles.yaml").write_text(yaml.safe_dump(slurm_config))
     (code_root / "configs" / "sessions").symlink_to(SESSION_CONFIG_DIRECTORY)
     return code_root
 
@@ -80,7 +76,7 @@ def make_code_root(tmp_path, slurm_config):
 
 def test_variant_with_split_different_from_anchor_is_refused(submit_module, tmp_path):
     """A variant whose train_fraction differs from its anchor's would leak held-out radar into seeds."""
-    config = copy.deepcopy(submit_module.load_slurm_config())
+    config = copy.deepcopy(submit_module.load_profiles_config())
     session = "may_short_grass"
     session_train_fraction = yaml.safe_load(
         (SESSION_CONFIG_DIRECTORY / f"{session}.yaml").read_text())["split"]["train_fraction"]
@@ -96,48 +92,15 @@ def test_variant_with_split_different_from_anchor_is_refused(submit_module, tmp_
 @pytest.mark.parametrize("session", RADAR_SESSIONS)
 def test_committed_radar_profiles_pass_the_anchor_split_check(submit_module, tmp_path, session):
     """Every committed radar-variant profile shares its anchor's split; the stock profile is its own anchor."""
-    config = submit_module.load_slurm_config()
+    config = submit_module.load_profiles_config()
     month = session.split("_")[0]
-    variant_profiles = [name for name, settings in config["profiles"].items()
-                        if settings.get("radar_variant") and name.startswith((f"{month}_scene_a", f"{month}_radar"))]
-    assert variant_profiles, "no committed radar profile found for the session"
+    month_profiles = {name: settings for name, settings in config["profiles"].items()
+                      if name.startswith(f"{month}_scene_a")}
+    assert any(settings.get("radar_variant") for settings in month_profiles.values()), \
+        "no committed radar profile found for the session"
     dataset = make_dataset_directory(tmp_path / "data", session)
-    for profile in variant_profiles + [f"{month}_scene_a"]:
+    for profile in month_profiles:
         submit_module.require_radar_anchor_split_matches(REPOSITORY_ROOT, dataset, session, profile)
-
-
-def test_run_gates_checks_the_anchor_split_of_a_variant(submit_module, monkeypatch):
-    """run_gates hands the variant profile to the split-equality helper."""
-    recorded_calls = []
-    monkeypatch.setattr(submit_module, "check_clean_tree", lambda: [])
-    monkeypatch.setattr(submit_module, "run_command",
-                        lambda command, capture_output=True, input_text=None: SimpleNamespace(returncode=0))
-    monkeypatch.setattr(submit_module, "require_radar_anchor_split_matches",
-                        lambda *arguments: recorded_calls.append(arguments), raising=False)
-    submit_module.run_gates(EXAMPLE_SESSION, profile=VARIANT_PROFILE)
-    assert len(recorded_calls) == 1
-    assert recorded_calls[0][-2:] == (EXAMPLE_SESSION, VARIANT_PROFILE)
-
-
-@pytest.mark.parametrize("skip_gates", [True, False])
-def test_submit_run_checks_the_anchor_split_even_without_gates(monkeypatch, tmp_path, skip_gates):
-    """A split mismatch refuses the submit, with the gates on or skipped, before any ssh."""
-    submit_module, issued_commands = prepare_gated_submit(
-        monkeypatch, tmp_path, session_reference_settings(EXAMPLE_SESSION))
-    make_dataset_directory(tmp_path / "data", EXAMPLE_SESSION)
-    (tmp_path / "data" / EXAMPLE_SESSION / "radar_inputs" / VARIANT_ANCHOR_PROFILE).mkdir(parents=True)
-    monkeypatch.setattr(submit_module, "INTERMEDIATE_DATA_ROOT", tmp_path / "data")
-
-    def refuse_split(*arguments):
-        """Stand-in helper reporting a split mismatch."""
-        raise submit_module.GateFailure("split differs: train_fraction")
-
-    monkeypatch.setattr(submit_module, "require_radar_anchor_split_matches", refuse_split, raising=False)
-    monkeypatch.setattr(submit_module, "run_gates", lambda *arguments, **keywords: None)
-    with pytest.raises(submit_module.GateFailure, match="train_fraction"):
-        submit_module.submit_run(submit_module.load_slurm_config(), EXAMPLE_SESSION, VARIANT_PROFILE,
-                                 skip_gates=skip_gates)
-    assert not sbatch_was_issued(issued_commands)
 
 
 def test_script_07_checks_the_anchor_split_before_building(tmp_path, monkeypatch):
@@ -150,131 +113,12 @@ def test_script_07_checks_the_anchor_split_before_building(tmp_path, monkeypatch
         """Stand-in helper reporting a split mismatch."""
         raise helpers.GateFailure("split differs: train_fraction")
 
-    monkeypatch.setattr(helpers, "require_radar_anchor_split_matches", refuse_split, raising=False)
-    monkeypatch.setattr(script, "load_submit_helpers", lambda code_root: helpers)
+    monkeypatch.setattr(script, "require_radar_anchor_split_matches", refuse_split)
     monkeypatch.setattr(script, "build_radar_anchor_artifact", lambda *arguments, **keywords: built.append(1))
     dataset = make_dataset_directory(tmp_path, "may_short_grass")
     with pytest.raises(helpers.GateFailure, match="train_fraction"):
         script.main(["--dataset", str(dataset), "--session", "may_short_grass", "--profile", VARIANT_PROFILE])
     assert not built
-
-
-# ------------------------------------------------------------ fix 2: stage validates the anchors only
-
-STAGE_CONFIG = {"profiles": {
-    "plain": {},
-    "anchor_profile": {"radar_variant": "init"},
-    "consumer_profile": {"radar_variant": "init_loss", "radar_anchor_profile": "anchor_profile"},
-}}
-
-
-def install_recording_contract(monkeypatch, submit_module, validated):
-    """Replace the contract validator and the split resolver with recorders.
-
-    Args:
-        monkeypatch: Pytest monkeypatch.
-        submit_module: The loaded submit module.
-        validated: List receiving ``(artifact directory name, require_seed_colours)`` per validation.
-    """
-    from viking_splatad.contract import splatad_contract
-
-    def fake_validate(root, session_name, dataset_root, expected_split_settings, require_seed_colours):
-        """Record the call and report success."""
-        validated.append((Path(root).name, require_seed_colours))
-        return SimpleNamespace(passed=True, to_markdown=lambda: "")
-
-    monkeypatch.setattr(splatad_contract, "validate_radar_inputs", fake_validate)
-    monkeypatch.setattr(submit_module, "profile_radar_split_settings",
-                        lambda code_root, dataset, session, profile: ({}, {"profile": profile}))
-
-
-def test_stage_validates_exactly_the_anchor_artifacts_and_notes_other_folders(
-        submit_module, monkeypatch, tmp_path, capsys):
-    """Only anchors named by variant profiles are validated (colours required); strays are noted."""
-    dataset = tmp_path / "may_short_grass"
-    for folder_name in ("anchor_profile", "stray_folder", "loss_only_unpainted"):
-        (dataset / "radar_inputs" / folder_name).mkdir(parents=True)
-    validated = []
-    install_recording_contract(monkeypatch, submit_module, validated)
-    submit_module.require_valid_radar_inputs(dataset, "may_short_grass", STAGE_CONFIG)
-    assert validated == [("anchor_profile", True)]
-    printed = capsys.readouterr().out
-    assert "stray_folder" in printed and "loss_only_unpainted" in printed
-
-
-def test_stage_refuses_when_no_named_anchor_artifact_exists(submit_module, monkeypatch, tmp_path):
-    """A radar_inputs folder holding none of the named anchors is a clear GateFailure, not a KeyError."""
-    dataset = tmp_path / "may_short_grass"
-    (dataset / "radar_inputs" / "stray_folder").mkdir(parents=True)
-    install_recording_contract(monkeypatch, submit_module, [])
-    with pytest.raises(submit_module.GateFailure, match="anchor_profile"):
-        submit_module.require_valid_radar_inputs(dataset, "may_short_grass", STAGE_CONFIG)
-
-
-def test_stage_without_a_radar_inputs_directory_checks_nothing(submit_module, monkeypatch, tmp_path):
-    """No radar_inputs directory: nothing to validate."""
-    dataset = tmp_path / "may_short_grass"
-    dataset.mkdir()
-    validated = []
-    install_recording_contract(monkeypatch, submit_module, validated)
-    submit_module.require_valid_radar_inputs(dataset, "may_short_grass", STAGE_CONFIG)
-    assert validated == []
-
-
-# ------------------------------------------------------------ fix 3 and 5: submit refusals
-
-def prepare_variant_submit(monkeypatch, tmp_path, create_artifact):
-    """A fake cluster plus a tmp intermediate root, with or without the variant's local artifact.
-
-    Args:
-        monkeypatch: Pytest monkeypatch.
-        tmp_path: Pytest temporary directory.
-        create_artifact: Whether ``<dataset>/radar_inputs/<anchor profile>`` exists.
-
-    Returns:
-        (submit module with fakes, issued commands).
-    """
-    prepared_module, issued_commands = prepare_gated_submit(
-        monkeypatch, tmp_path, session_reference_settings(EXAMPLE_SESSION))
-    dataset = make_dataset_directory(tmp_path / "data", EXAMPLE_SESSION)
-    if create_artifact:
-        (dataset / "radar_inputs" / VARIANT_ANCHOR_PROFILE).mkdir(parents=True)
-    monkeypatch.setattr(prepared_module, "INTERMEDIATE_DATA_ROOT", tmp_path / "data")
-    return prepared_module, issued_commands
-
-
-def test_skip_gates_variant_submit_without_local_artifact_is_refused(monkeypatch, tmp_path):
-    """--skip-gates must not queue a radar run whose artifact is not staged locally."""
-    prepared_module, issued_commands = prepare_variant_submit(monkeypatch, tmp_path, create_artifact=False)
-    with pytest.raises(prepared_module.GateFailure, match="radar_inputs"):
-        prepared_module.submit_run(prepared_module.load_slurm_config(), EXAMPLE_SESSION, VARIANT_PROFILE,
-                                   skip_gates=True, now_utc=EXAMPLE_SUBMIT_TIME)
-    assert not sbatch_was_issued(issued_commands)
-
-
-def test_skip_gates_variant_submit_with_local_artifact_is_submitted(monkeypatch, tmp_path):
-    """Control: with the artifact present and the real split check passing, the job is submitted."""
-    prepared_module, issued_commands = prepare_variant_submit(monkeypatch, tmp_path, create_artifact=True)
-    prepared_module.submit_run(prepared_module.load_slurm_config(), EXAMPLE_SESSION, VARIANT_PROFILE,
-                               skip_gates=True, now_utc=EXAMPLE_SUBMIT_TIME)
-    assert sbatch_was_issued(issued_commands)
-
-
-@pytest.mark.parametrize("profile, create_artifact, error_match", [
-    (LOSS_ONLY_PROFILE, True, "loss-only"),
-    (VARIANT_PROFILE, False, "radar_inputs"),
-])
-def test_cheap_refusals_happen_before_the_full_test_suite(monkeypatch, tmp_path, profile, create_artifact,
-                                                          error_match):
-    """A loss-only profile or a missing artifact is refused before run_gates (the full suite) runs."""
-    prepared_module, issued_commands = prepare_variant_submit(monkeypatch, tmp_path, create_artifact)
-    gate_calls = []
-    monkeypatch.setattr(prepared_module, "run_gates", lambda *arguments, **keywords: gate_calls.append(1))
-    with pytest.raises((ValueError, prepared_module.GateFailure), match=error_match):
-        prepared_module.submit_run(prepared_module.load_slurm_config(), EXAMPLE_SESSION, profile,
-                                   skip_gates=False, now_utc=EXAMPLE_SUBMIT_TIME)
-    assert gate_calls == []
-    assert not sbatch_was_issued(issued_commands)
 
 
 # ------------------------------------------------------------ fix 4: dataset name vs session
@@ -283,7 +127,7 @@ def test_split_settings_refuse_a_dataset_not_named_after_the_session(submit_modu
     """The manifest and config lookups use dataset.parent / session, so the names must agree."""
     dataset = make_dataset_directory(tmp_path, "may_short_grass")
     with pytest.raises(ValueError, match="may_short_grass"):
-        submit_module.profile_radar_split_settings(REPOSITORY_ROOT, dataset, "june_tall_grass", "june_scene_a")
+        submit_module.profile_radar_split_settings(REPOSITORY_ROOT, dataset, "june_tall_grass", "june_scene_a_cam")
 
 
 # ------------------------------------------------------------ fix 6: stale keys in the variant resolver
@@ -304,7 +148,7 @@ def test_variant_resolver_refuses_stale_session_keys(submit_module, stale_key, s
 def test_init_loss_variant_name_is_defined_once_as_a_constant():
     """The string literal ``init_loss`` occurs exactly once (its constant's definition)."""
     variant_literal = "init_loss"
-    syntax_tree = ast.parse(SUBMIT_SCRIPT_PATH.read_text())
+    syntax_tree = ast.parse(PROFILES_MODULE_PATH.read_text())
     occurrences = [node for node in ast.walk(syntax_tree)
                    if isinstance(node, ast.Constant) and node.value == variant_literal]
     assert len(occurrences) == 1
@@ -313,10 +157,10 @@ def test_init_loss_variant_name_is_defined_once_as_a_constant():
 # ------------------------------------------------------------ fix 8: registration on resume
 
 def test_every_registration_literal_equals_the_training_block_value():
-    """Each literal NERFSTUDIO_METHOD_CONFIGS value in splatad_run.sbatch matches what block (d) produces."""
+    """Each literal NERFSTUDIO_METHOD_CONFIGS value in splatad_run.sh matches what block (d) produces."""
     training_value = parse_records(run_selection(method_environment("splatad-radar-init")))["CONFIGS"][0]
     assert training_value
-    literals = re.findall(r'NERFSTUDIO_METHOD_CONFIGS="([^"$][^"]*)"', RUN_SBATCH_PATH.read_text())
+    literals = re.findall(r'NERFSTUDIO_METHOD_CONFIGS="([^"$][^"]*)"', RUN_RUN_SCRIPT_PATH.read_text())
     # One literal for the resume-capable section (b); the training block (d) builds its own copy.
     assert literals, "section (b) exports no literal registration"
     assert all(literal == training_value for literal in literals)
@@ -324,7 +168,7 @@ def test_every_registration_literal_equals_the_training_block_value():
 
 def test_registration_is_exported_in_the_environment_section_for_non_stock_methods():
     """Section (b), which also runs on resume, exports the registration for any non-stock TRAIN_METHOD."""
-    script_text = RUN_SBATCH_PATH.read_text()
+    script_text = RUN_RUN_SCRIPT_PATH.read_text()
     environment_section = script_text[script_text.index("# ---- (b) environment"):
                                       script_text.index("# ---- (c) GPU sanity check")]
     assert "NERFSTUDIO_METHOD_CONFIGS=" in environment_section

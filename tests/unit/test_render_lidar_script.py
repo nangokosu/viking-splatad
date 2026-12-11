@@ -62,58 +62,6 @@ def test_mean_metrics_average_each_key_over_its_own_scans():
     assert render_module.mean_metrics(per_scan_metrics) == {"chamfer_distance": 0.5, "depth_median_l2": 2.0}
 
 
-def test_glossary_documents_every_lidar_npz_key():
-    """Each npz key appears as a `key` table cell in the run-folder glossary, and the key list has no repeats."""
-    render_module = load_render_lidar_module()
-    glossary_text = (PROJECT_ROOT / "runs" / "RUN_FOLDER_GLOSSARY.md").read_text()
-    assert len(set(render_module.LIDAR_NPZ_KEYS)) == len(render_module.LIDAR_NPZ_KEYS)
-    undocumented_keys = [npz_key for npz_key in render_module.LIDAR_NPZ_KEYS
-                         if f"| `{npz_key}` |" not in glossary_text]
-    assert undocumented_keys == []
-
-
-def glossary_table_row(glossary_text: str, npz_key: str) -> str:
-    """Return the glossary's table row for one npz key.
-
-    Args:
-        glossary_text: Contents of runs/RUN_FOLDER_GLOSSARY.md.
-        npz_key: Key whose `| `key` |` row to find.
-
-    Returns:
-        The full table row line.
-    """
-    row_prefix = f"| `{npz_key}` |"
-    matching_rows = [line for line in glossary_text.splitlines() if line.startswith(row_prefix)]
-    # Exactly one row per key, or the lookup is ambiguous.
-    assert len(matching_rows) == 1, f"{npz_key}: {len(matching_rows)} glossary rows"
-    return matching_rows[0]
-
-
-def test_glossary_point_rows_state_their_column_layout():
-    """gt_points / pred_points rows give the script's column names in order and the matching width.
-
-    gt_points is the input sweep's own rows, so its width is len(INPUT_SWEEP_COLUMNS) with the
-    optional trailing channel, or one less without it ("5 or 6"); pred_points is always
-    len(RENDERED_POINT_COLUMNS).
-    """
-    render_module = load_render_lidar_module()
-    glossary_text = (PROJECT_ROOT / "runs" / "RUN_FOLDER_GLOSSARY.md").read_text()
-    full_sweep_width = len(render_module.INPUT_SWEEP_COLUMNS)
-    # Expected widths, derived from the script's column tuples.
-    expected_width_text = {
-        "gt_points": f"[N, {full_sweep_width - 1} or {full_sweep_width}]",
-        "pred_points": f"[M, {len(render_module.RENDERED_POINT_COLUMNS)}]",
-    }
-    expected_columns_text = {
-        "gt_points": "(" + ", ".join(render_module.INPUT_SWEEP_COLUMNS) + ")",
-        "pred_points": ", ".join(render_module.RENDERED_POINT_COLUMNS[:3]),
-    }
-    for npz_key, width_text in expected_width_text.items():
-        row_text = glossary_table_row(glossary_text, npz_key)
-        assert width_text in row_text, f"{npz_key}: width {width_text} missing from {row_text!r}"
-        assert expected_columns_text[npz_key] in row_text, f"{npz_key}: columns missing from {row_text!r}"
-
-
 def test_input_sweep_keeps_channel_column_as_last(tmp_path):
     """A 6-column sweep loads with all INPUT_SWEEP_COLUMNS, channel ids unchanged, so gt_points is [N, 6].
 
@@ -193,12 +141,12 @@ def test_dataparser_transforms_land_in_the_train_dir_script_10_reads(tmp_path):
     assert saved_transforms["scale"] == 0.25
 
 
-def test_sbatch_passes_config_parent_as_the_export_train_dir():
+def test_run_script_passes_config_parent_as_the_export_train_dir():
     """08 gets config.yml and writes into its parent; 10 must be pointed at that same parent."""
-    sbatch_text = (PROJECT_ROOT / "scripts" / "slurm" / "splatad_run.sbatch").read_text()
-    lidar_call_text = sbatch_text[sbatch_text.index("08_render_lidar_pointcloud.py"):]
+    run_script_text = (PROJECT_ROOT / "scripts" / "run" / "splatad_run.sh").read_text()
+    lidar_call_text = run_script_text[run_script_text.index("08_render_lidar_pointcloud.py"):]
     assert '--load-config "$TRAIN_CONFIG"' in lidar_call_text
-    assert '--train-dir "$(dirname "$TRAIN_CONFIG")"' in sbatch_text
+    assert '--train-dir "$(dirname "$TRAIN_CONFIG")"' in run_script_text
 
 
 class RecordingStreamline:

@@ -2,7 +2,7 @@
 
 The test set is K contiguous time blocks shared by camera and lidar, centred at k/(K+1) of the
 window, each (1 - f)/K of it long. Covered here: the transform itself (known answers), the CPU
-rebuild in scripts/09, the session config -> submit_run.py -> splatad_run.sbatch plumbing, and
+rebuild in scripts/09, the session config -> run_variant.py -> splatad_run.sh plumbing, and
 (when torch + patched neurad-studio are importable) the real dataparser agreeing with the rebuild.
 """
 
@@ -14,7 +14,7 @@ import pytest
 import yaml
 
 from tests.unit.test_run_split import run_script, write_renders, write_synthetic_dataset
-from tests.unit.test_slurm_submit import PROJECT_ROOT, load_submit_module
+from tests.unit.test_run_profiles import PROJECT_ROOT, load_submit_module
 from viking_splatad.dataset.run_split import (
     build_run_split,
     build_run_split_with_blocks,
@@ -23,7 +23,7 @@ from viking_splatad.dataset.run_split import (
 )
 from viking_splatad.splatad.viking_conversions import open_dataset_view
 
-SBATCH_PATH = PROJECT_ROOT / "scripts" / "slurm" / "splatad_run.sbatch"
+RUN_SCRIPT_PATH = PROJECT_ROOT / "scripts" / "run" / "splatad_run.sh"
 SESSION_CONFIG_DIRECTORY = PROJECT_ROOT / "configs" / "sessions"
 
 
@@ -238,20 +238,20 @@ def test_job_environment_exports_the_block_count():
     profile_settings = {"seed": 1, "max_num_iterations": 1, "steps_per_save": 1,
                         "render_pose_source": "test", "render_downscale_factor": 1}
     job_environment = submit_module.build_job_environment(
-        profile_settings, "s", "run", "a" * 40, "/w/stage", {"env_prefix": "/w/stage/envs/x"}, test_block_count=2)
+        profile_settings, "s", "run", "a" * 40, Path("/code"), Path("/data"), Path("/runs"), test_block_count=2)
     assert job_environment["TEST_BLOCK_COUNT"] == "2"
     assert "TEST_BLOCK_COUNT" not in submit_module.build_job_environment(
-        profile_settings, "s", "run", "a" * 40, "/w/stage", {"env_prefix": "/w/stage/envs/x"})
+        profile_settings, "s", "run", "a" * 40, Path("/code"), Path("/data"), Path("/runs"))
 
 
-def test_sbatch_requires_records_and_passes_the_block_count():
+def test_run_script_requires_records_and_passes_the_block_count():
     """Static check: required, written to job_info.txt, given to viking-data as --test-block-count."""
-    sbatch_text = SBATCH_PATH.read_text()
-    required_block = sbatch_text[sbatch_text.index("for required_variable in"):sbatch_text.index("; do")]
+    run_script_text = RUN_SCRIPT_PATH.read_text()
+    required_block = run_script_text[run_script_text.index("for required_variable in"):run_script_text.index("; do")]
     assert "TEST_BLOCK_COUNT" in required_block
-    job_info_block = sbatch_text[sbatch_text.index("for exported_variable in"):]
+    job_info_block = run_script_text[run_script_text.index("for exported_variable in"):]
     assert "TEST_BLOCK_COUNT" in job_info_block[:job_info_block.index("; do")]
-    train_command = sbatch_text[sbatch_text.index("ns-train splatad"):sbatch_text.index("TRAIN_END_SECONDS=")]
+    train_command = run_script_text[run_script_text.index("ns-train splatad"):run_script_text.index("TRAIN_END_SECONDS=")]
     assert '--test-block-count "$TEST_BLOCK_COUNT"' in train_command
 
 

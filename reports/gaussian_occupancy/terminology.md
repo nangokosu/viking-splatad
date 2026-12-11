@@ -9,38 +9,38 @@ The research question is: does adding 4D radar to lidar + camera SplatAD improve
 ### Experiment
 
 - **Scene A.** The region of the Viking Hills data used by every run: it holds tree trunks, with low grass in May and high grass in June. Each session covers the consecutive bag chunks pinned in its YAML's `window.chunk_files`, chosen by guess and check.
-  - Where: `CLAUDE.md` (`Current scope`); `configs/sessions/june_tall_grass.yaml` (`Scene A (PLAN.md`)
+  - Where: `CLAUDE.md` (`Current scope`); `configs/sessions/june_tall_grass.yaml` (`Scene A:`)
 - **Session.** One recording campaign of Scene A with its own config: `may_short_grass` (low grass, May) or `june_tall_grass` (tall grass, June). The two sessions are never mapped onto each other (no ICP, no cross-run alignment).
   - Where: `CLAUDE.md` (`No May`); `configs/sessions/may_short_grass.yaml` (`chunk_files`)
 - **Bag chunk.** One `.mcap` file of the recorded ROS bag. A session's `window.chunk_files` pins the chunks that extraction converts (see the session YAML).
   - Where: `configs/sessions/june_tall_grass.yaml` (`chunk_files`); `CLAUDE.md` (`Extraction`)
-- **Arm (variant).** One way of training SplatAD, compared on the same session. Three arms: **stock** (method `splatad`, no radar), **radar init** (method `splatad-radar-init`) and **radar init + loss** (method `splatad-radar-init-lidar`). Slurm profiles: May `may_scene_a`, `may_scene_a_radar_init`, `may_scene_a_radar_init_loss`; June `june_scene_a_cam`, `june_scene_a_radar_init_cam`, `june_scene_a_radar_init_loss_cam`.
-  - Where: `CLAUDE.md` (`Current scope`); `configs/slurm.yaml` (`june_scene_a_radar_init_loss_cam`); `configs/slurm.yaml` (`may_scene_a_radar_init_loss`); `scripts/21_compare_sessions.py` (`METHOD_LABELS`)
-- **Repeat.** One training run of an arm; each arm of each session is trained several times, each as a separate Slurm job, to measure run-to-run noise. Repeats share one seed and are not paired.
+- **Arm (variant).** One way of training SplatAD, compared on the same session. Three arms: **stock** (method `splatad`, no radar), **radar init** (method `splatad-radar-init`) and **radar init + loss** (method `splatad-radar-init-lidar`). Profiles (`configs/profiles.yaml`): May `may_scene_a`, `may_scene_a_radar_init`, `may_scene_a_radar_init_loss`; June `june_scene_a_cam`, `june_scene_a_radar_init_cam`, `june_scene_a_radar_init_loss_cam`.
+  - Where: `CLAUDE.md` (`Current scope`); `configs/profiles.yaml` (`june_scene_a_radar_init_loss_cam`); `configs/profiles.yaml` (`may_scene_a_radar_init_loss`); `scripts/21_compare_sessions.py` (`METHOD_LABELS`)
+- **Repeat.** One training run of an arm; each arm of each session is trained several times, each as a separate run (`scripts/run_variant.py`), to measure run-to-run noise. Repeats share one seed and are not paired.
   - Where: `CLAUDE.md` (`each trained 5 times`); `scripts/21_compare_sessions.py` (`repeats share one seed`)
 - **Median repeat (drawn run).** The run drawn in the 3D figures: per arm, the repeat whose value of the configured representative metric is the median, so the drawn run is neither the arm's best nor its worst. The setting is `eval.figures.representative_metric` (whole-scene pooled P2 recall of `obstacles` at the binding cut-off).
   - Where: `configs/eval.yaml` (`representative_metric`)
-- **Campaign.** The full set of runs the comparison rests on: three arms on each of the two sessions, each trained several times, each a separate Slurm job.
+- **Campaign.** The full set of runs the comparison rests on: three arms on each of the two sessions, each trained several times, each a separate run.
   - Where: `CLAUDE.md` (`make the 30-run repeat campaign`)
 - **Camera (photometric) loss.** The training loss that compares rendered camera images with the recorded ones. Both sessions train with it in the campaign (profiles with `train_lidar_only: false`); the lidar-only June profiles are not part of the campaign.
-  - Where: `CLAUDE.md` (`Both sessions train with the camera`); `configs/slurm.yaml` (`train_lidar_only: false`)
+  - Where: `CLAUDE.md` (`Both sessions train with the camera`); `configs/profiles.yaml` (`train_lidar_only: false`)
 - **Train / test / guard frames.** Every X-th instant of the lidar is held out (shared interleaved split; the camera holds out its frame nearest each held-out sweep). Of the held-out instants, an evenly spaced fraction is **test** (rendered and scored); the rest is **guard** (never trained on, not rendered). Everything else is **train**.
-  - Where: `docs/PLAN.md` (`Render subset (T72`); `docs/PLAN.md` (`Shared interleaved (T71`)
+  - Where: `src/viking_splatad/dataset/run_split.py` (`SHARED_INTERLEAVED_SPLIT_METHOD`); `src/viking_splatad/dataset/run_split.py` (`WHOLE_TEST_RENDER_FRACTION`)
 - **Reference split.** The committed record of which frames of a session are test and guard, identified by `timestamp_ns`. A run is comparable with the others only when it trains and tests on the same frames, so submission refuses a run whose split settings differ from the record.
   - Where: `CLAUDE.md` (`Reference splits (comparability`); `configs/reference_splits/may_short_grass.json` (`guard_timestamps_ns`)
 
 ### Radar
 
 - **4D radar.** The 4D imaging radar carried by the ground robot, next to a 32-beam lidar and a camera. Its detections have a range, azimuth and elevation resolution, which give each anchor its covariance. It is not a SplatAD sensor.
-  - Where: `docs/proposal/proposal.md` (`4D imaging radar`); `docs/PLAN.md` (`R_ray`)
+  - Where: `configs/radar/radar_anchors.yaml` (`azimuth_cell_degrees`); `configs/radar/radar_anchors.yaml` (`range_cell_m`)
 - **Radar anchors / seeds.** Points built offline in the map frame from the radar detections (static, persistent, no ground-truth input), each with a covariance from the radar resolution. In the init arms each is appended to the model as one seed Gaussian whose colour is painted from the nearest unobstructed train camera frame (grey when obstructed).
   - Formula: `covariance = R_ray diag(sigma_r^2, (r d_az)^2, (r d_el)^2) R_ray^T`
   - Where: `src/viking_splatad/radar_init/anchors.py` (`T35`); `src/viking_splatad/radar_init/anchors.py` (`T36`); `src/viking_splatad/radar_init/seeds.py` (`T37`); `src/viking_splatad/splatad/radar_init_model.py` (`RadarInitSplatADModel`); `src/viking_splatad/radar_init/build.py` (`build_radar_anchor_artifact`); `scripts/07_build_radar_seeds.py` (`build_radar_anchor_artifact(`)
 - **Label-free radar opacity loss.** An extra training term, used only by the radar init + loss arm: static Gaussians inside a seed's radar resolution ellipsoid are pushed towards opaque. It uses no class label, and it never says a place is empty. Its weight is set at step 0 so that it equals the stock opacity regulariser.
   - Formula: `L = lambda * mean over supported Gaussians of -log sigmoid(o) = softplus(-o)`
-  - Where: `src/viking_splatad/splatad/radar_lidar_loss.py` (`T43`); `src/viking_splatad/splatad/radar_lidar_loss.py` (`T42`); `src/viking_splatad/splatad/radar_lidar_loss.py` (`calibrate_opacity_weight`); `docs/PLAN.md` (`Opacity loss (main term)`)
+  - Where: `src/viking_splatad/splatad/radar_lidar_loss.py` (`T43`); `src/viking_splatad/splatad/radar_lidar_loss.py` (`T42`); `src/viking_splatad/splatad/radar_lidar_loss.py` (`calibrate_opacity_weight`)
 - **Radar is never rendered.** Radar is not a SplatAD sensor (`radars=()` stays empty, since SplatAD asserts there are none). It enters only as the `radar_seeds` metadata of the train split, as extra Gaussians at init and as the anchors of the opacity loss.
-  - Where: `CLAUDE.md` (`Radar is never a SplatAD`); `docs/research/splatad_extension_points.md` (`Radar cannot be a sensor`); `src/viking_splatad/splatad/viking_dataparser.py` (`metadata["radar_seeds"]`)
+  - Where: `CLAUDE.md` (`Radar is never a SplatAD`); `src/viking_splatad/splatad/viking_dataparser.py` (`metadata["radar_seeds"]`)
 
 ### Model
 
@@ -48,10 +48,10 @@ The research question is: does adding 4D radar to lidar + camera SplatAD improve
   - Where: `src/viking_splatad/eval/evaluation_terminology.py` (`SPLATAD_REFERENCE`)
 - **3D Gaussian (mean, covariance, opacity).** One blob of the model: a mean mu (position), a covariance Sigma (shape, stored as log-scales and a rotation) and an opacity. A trained model holds many of them.
   - Formula: `Sigma = R(q) diag(exp(s))^2 R(q)^T`
-  - Where: `docs/PLAN.md` (`Convert:`); `src/viking_splatad/splatad/radar_init_model.py` (`covariance_to_log_scales_and_quaternions`)
+  - Where: `src/viking_splatad/splatad/radar_init_model.py` (`covariance_to_log_scales_and_quaternions`)
 - **Learned opacity o and sigma(o).** The model stores an opacity logit o per Gaussian; the activated opacity sigma(o) lies in (0, 1) (0 see-through, 1 solid).
   - Formula: `sigma(o) = 1 / (1 + exp(-o))`
-  - Where: `docs/PLAN.md` (`o = sigmoid(opacities)`)
+  - Where: `src/viking_splatad/eval/gaussian_occupancy.py` (`stable_sigmoid`)
 - **Alpha-blending.** How SplatAD combines the Gaussians along a ray (front to back): each Gaussian's alpha is weighted by the light still left in front of it.
   - Formula: `w_i = alpha_i * prod_{j<i}(1 - alpha_j)`
   - Where: `src/viking_splatad/eval/evaluation_terminology.py` (`front_to_back_weights`); `src/viking_splatad/eval/evaluation_terminology.py` (`SPLATAD_REFERENCE`)
@@ -65,7 +65,7 @@ The research question is: does adding 4D radar to lidar + camera SplatAD improve
   - Formula: `first i with prod_{j<=i}(1 - alpha_j) < 0.5`
   - Where: `src/viking_splatad/eval/evaluation_terminology.py` (`SPLATAD_REFERENCE`); `src/viking_splatad/eval/evaluation_terminology.py` (`SplatAD's own 0.5 rule`)
 - **Rendered lidar.** The lidar sweep SplatAD renders at a held-out pose: for each recorded beam direction a depth and an accumulation; a ray becomes a point at its rendered depth.
-  - Where: `src/viking_splatad/eval/rendered_pointcloud.py` (`RenderedSweep`); `docs/research/splatad_extension_points.md` (`Rendered lidar`)
+  - Where: `src/viking_splatad/eval/rendered_pointcloud.py` (`RenderedSweep`)
 
 ### Ground truth and grid
 
@@ -103,23 +103,23 @@ The research question is: does adding 4D radar to lidar + camera SplatAD improve
 
 - **P2 occupancy (T57, T81).** How solid the model says a cell is, from 0 to 1, read from the Gaussians directly (not from a render): the opacity that all Gaussians touching the cell would collect, combined as 1 - prod(1 - alpha). T57 samples each Gaussian's alpha at the cell centre within 3 sigma; T81, the binding estimator, adds the Gaussian's peak opacity to the cell that holds its mean.
   - Formula: `occupancy = 1 - prod_k(1 - alpha_k); alpha_k(x) = sigma(o_k) exp(-0.5 (x - mu_k)^T Sigma_k^-1 (x - mu_k))`
-  - Where: `src/viking_splatad/eval/voxel_occupancy.py` (`T57`); `src/viking_splatad/eval/voxel_occupancy.py` (`T81`); `docs/PLAN.md` (`T81, peak alpha in the voxel`)
+  - Where: `src/viking_splatad/eval/voxel_occupancy.py` (`T57`); `src/viking_splatad/eval/voxel_occupancy.py` (`T81`)
 - **Peak-alpha rule.** SplatAD's Gaussians are thin discs far smaller than a cell, so almost none reach a cell centre. The Gaussian therefore adds its peak sigma(o) to the cell holding its mean, and its centre-sampled tail to every other cell within 3 sigma.
   - Formula: `alpha_kv = sigma(o_k) in the home cell; sigma(o_k) exp(-d^2 / 2) elsewhere (d = Mahalanobis distance)`
   - Where: `src/viking_splatad/eval/voxel_occupancy.py` (`T81`)
 - **Blocking probability.** The chance that a ray through a point is stopped, assuming each Gaussian blocks light independently. Our cell occupancy applies it with each Gaussian at its peak in its own cell, which counts for more than one ray through the cell would collect from it (a more generous call than SplatAD's stop rule, the same for every arm), not the fraction of the cell that is filled.
   - Formula: `1 - prod_k(1 - alpha_k(x))`
-  - Where: `docs/research/evaluation_caveats.md` (`Blocking probability`); `src/viking_splatad/eval/evaluation_terminology.py` (`more than one ray through the cell would collect`)
+  - Where: `src/viking_splatad/eval/evaluation_terminology.py` (`more than one ray through the cell would collect`)
 - **Cut-off t and filled cell O_t.** A cell with occupancy at or above the cut-off t counts as filled; O_t is the set of filled cells.
   - Formula: `O_t = {cells with occupancy >= t}`
-  - Where: `src/viking_splatad/eval/p2_cells.py` (`p2_cell_outcomes`); `docs/PLAN.md` (`Thresholds:`)
+  - Where: `src/viking_splatad/eval/p2_cells.py` (`p2_cell_outcomes`); `configs/eval.yaml` (`p2_thresholds`)
 - **P2 binding cut-off and strictness check.** P2 scored at the cut-offs of `eval.p2_thresholds`: the first value (binding) decides; the second (strictness check) only checks that a result survives a stricter cut-off. It can weaken a result but never replace the first. The values are in the value table.
-  - Where: `docs/PLAN.md` (`Thresholds:`); `configs/eval.yaml` (`p2_thresholds`); `src/viking_splatad/eval/occupancy_settings.py` (`binding_threshold`)
+  - Where: `configs/eval.yaml` (`p2_thresholds`); `src/viking_splatad/eval/occupancy_settings.py` (`binding_threshold`)
 
 ### Lidar view
 
 - **P1 (rendered lidar).** The test that asks what a lidar at the held-out poses would see: a cell is hit when at least one ungated rendered point of any test sweep falls in it.
-  - Where: `src/viking_splatad/eval/p2_cells.py` (`p1_hit_cells`); `docs/PLAN.md` (`P1, rendered lidar point cloud`)
+  - Where: `src/viking_splatad/eval/p2_cells.py` (`p1_hit_cells`)
 - **P1cuboid detection rate (T45).** Per class, the share of scored boxes that hold at least n_min points of the rendered cloud.
   - Formula: `rate(n) = |{b : count_b >= n}| / B`
   - Where: `src/viking_splatad/eval/detection.py` (`T45`); `src/viking_splatad/eval/detection.py` (`cuboid_detection_rate`)
@@ -127,9 +127,9 @@ The research question is: does adding 4D radar to lidar + camera SplatAD improve
   - Formula: `precision = |points in a box| / |points in the grown boxes|`
   - Where: `src/viking_splatad/eval/detection.py` (`T46`); `src/viking_splatad/eval/detection.py` (`neighbourhood_point_precision`)
 - **Gated vs ungated point sets.** Gated keeps the rays SplatAD itself would keep (ray-drop probability at most 0.5); ungated (binding) keeps every valid ray whose accumulation reaches the render threshold. The gate can remove radar-recovered trunks, so gated numbers are only reported beside the ungated ones.
-  - Where: `src/viking_splatad/eval/rendered_pointcloud.py` (`**ungated** (PLAN`); `docs/PLAN.md` (`ungated extraction (binding)`)
+  - Where: `src/viking_splatad/eval/rendered_pointcloud.py` (`**ungated** (P1, binding)`)
 - **Render metrics (chamfer distance, median chamfer, depth median L2, depth mean relative L2).** Lidar render error scores of SplatAD's own evaluation on the test sweeps. They are report only and never decide a comparison. Their exact formulas are those of the SplatAD evaluation code.
-  - Where: `src/viking_splatad/eval/run_quality.py` (`REPORTED_LIDAR_METRICS`); `docs/research/splatad_extension_points.md` (`chamfer_distance`)
+  - Where: `src/viking_splatad/eval/run_quality.py` (`REPORTED_LIDAR_METRICS`)
 
 ### Outcomes and metrics
 
@@ -178,7 +178,7 @@ The research question is: does adding 4D radar to lidar + camera SplatAD improve
 ### Image metrics (auxiliary)
 
 - **PSNR, SSIM, LPIPS.** Image-quality scores of SplatAD's built-in evaluation of the rendered camera images, read from the training-time eval on the test and guard frames. They are a guard only (the radar claim is judged on occupancy), because below the grass the ground-truth pixels are grass.
-  - Where: `src/viking_splatad/eval/run_quality.py` (`IMAGE_METRIC_NAMES`); `docs/research/splatad_extension_points.md` (`psnr`); `docs/PLAN.md` (`image metrics cannot show the radar gain`)
+  - Where: `src/viking_splatad/eval/run_quality.py` (`IMAGE_METRIC_NAMES`)
 
 ### Bookkeeping
 
@@ -191,7 +191,7 @@ The research question is: does adding 4D radar to lidar + camera SplatAD improve
 - **Figure manifest (scripts/26).** The `figures_manifest.json` written beside each session's figures: input hashes, the numbers quoted in captions and each figure's status.
   - Where: `scripts/26_occupancy_figures.py` (`figures_manifest.json`)
 
-*The definitions below are rendered once, with the values of session may_short_grass; the per-session values table and sections give the other sessions' values.*
+*The definitions below are rendered once, with the values of session june_tall_grass; the per-session values table and sections give the other sessions' values.*
 
 ## Definitions
 
@@ -201,10 +201,10 @@ Plain words first, the formula last. Every number is read from the run reports, 
 2. **Ground truth, "on an obstacle" and "next to an obstacle".** People drew a box around every tree trunk, rock and bush ("obstacles"). The boxes are used only for scoring, never for training.
    - **On an obstacle (G):** a cell whose **centre** lies inside an obstacle box.
    - **The scored area around a class (N_c):** for each class (trunk, rock, bush) separately:
-     1. **Margin:** m_c = half of the class's typical footprint width, i.e. the median over all of the session's boxes of that class of (length + width) / 4. Values for session may_short_grass: trunk 0.522 m, rock 0.665 m, bush 1.069 m.
+     1. **Margin:** m_c = half of the class's typical footprint width, i.e. the median over all of the session's boxes of that class of (length + width) / 4. Values for session june_tall_grass: trunk 0.522 m, rock 0.665 m, bush 0.953 m.
      2. **Grow:** widen every box of the class by m_c on each of its four sides, along the box's own axes, leaving its height unchanged. A typical object's grown box is therefore about twice its own width.
      3. **Collect:** N_c = the cells whose centre lies inside a grown box.
-   - **Only space the lidar could have covered is scored:** a box counts only when its centre is within 56.18 m (the distance within which 99.99% of the session's lidar returns lie) and the vertical field of view (±44.8°) of at least one recorded sweep. The same range and field-of-view test is applied to every cell of N_c.
+   - **Only space the lidar could have covered is scored:** a box counts only when its centre is within 40.18 m (the distance within which 99.99% of the session's lidar returns lie) and the vertical field of view (±44.8°) of at least one recorded sweep. The same range and field-of-view test is applied to every cell of N_c.
    - **Obstacles as one group:** N = N_trunk ∪ N_rock ∪ N_bush, minus any cell whose centre lies in a box of a different, non-obstacle annotated class. Those cells count neither for nor against.
    - **Next to an obstacle:** N ∖ G, the cells in the grown area that are not inside any obstacle box.
    - **Scored:** only cells in N; everything else in the scene is ignored.
@@ -213,7 +213,7 @@ Plain words first, the formula last. Every number is read from the run reports, 
 4. **Occupancy of a cell** is how solid the model says the cell is, from 0 (empty) to 1 (solid).
    - Each blob adds its opacity to the cell its centre lies in, and a fading share to nearby cells.
    - Blobs combine like stacked tinted glass: light passes through a blob of opacity α with probability (1 − α). So occupancy = 1 − ∏_k(1 − α_k), which grows with every blob but never passes 1.
-   - **Why opacities are combined this way (the source of the definition).** The rule is not new. It reads, at a cell, the same accumulation SplatAD uses to render a lidar ray. The design choice is recorded in PLAN §5 (P2) and `docs/research/evaluation_caveats.md`, "Blocking probability". Quotes are verbatim from the sources below.
+   - **Why opacities are combined this way (the source of the definition).** The rule is not new. It reads, at a cell, the same accumulation SplatAD uses to render a lidar ray.  Quotes are verbatim from the sources below.
      1. **How SplatAD blends Gaussians along a ray.** SplatAD (Hess et al., *SplatAD: Real-Time Lidar and Camera Rendering with 3D Gaussian Splatting for Autonomous Driving*, arXiv:2411.16816, https://arxiv.org/abs/2411.16816, Eqs. 4-5 (section 3.2), median-range rule (section 3.3); passages checked 2026-11-25) models the scene as "translucent 3D Gaussians with learnable occupancy o∈(0,1)" (§3.1).
         - **Eq. 4 (§3.2):** [F_p^rgb, F_p] = Σ_i [f_i^rgb, f_i] α_i ∏_{j=1}^{i−1}(1 − α_j). Each Gaussian's own opacity α_i is multiplied by ∏_{j<i}(1 − α_j), the light still left in front of it (the transmittance).
         - **Eq. 5 (§3.2):** α_i = sqrt(|Σ_i^I| / |Σ_i^I + s·I|) · o_i · exp(−½ Δ_iᵀ (Σ_i^I + s·I)⁻¹ Δ_i). The Gaussian's α_i is its learned opacity o_i times its falloff at the ray, projected onto the sensor plane.
@@ -229,7 +229,7 @@ Plain words first, the formula last. Every number is read from the run reports, 
    - **General reference, not the source of our rule.** Using 3D Gaussians to predict 3D occupancy has been done before (Huang et al., *GaussianFormer: Scene as Gaussians for Vision-Based 3D Semantic Occupancy Prediction*, arXiv:2405.17429, https://arxiv.org/abs/2405.17429, section 3.3, Gaussian-to-Voxel Splatting (general reference only); passages checked 2026-11-25). It adds up the Gaussians' contributions at voxel positions. Ours combines opacities with the renderer's rule above instead, so that the result stays in [0, 1] and reuses SplatAD's cut-off value.
    - It is read from the blobs directly, not from a rendered image, so something behind grass that no sensor saw still counts.
 5. **Filled, recall and precision.** Pick a cut-off t; a cell with occupancy ≥ t counts as *filled*. Let O_t be the set of filled cells.
-   - **(a) What is scored and what is not.** Only the cells in N are scored: the cells **on** an obstacle (G) and the cells **next to** an obstacle (N ∖ G, the ring, 16407 cells). "Not ground truth" here means only that ring, not the whole scene. Every other cell is ignored, even if the model fills it, so the ring is what makes false alarms countable: a filled cell far from every obstacle is never counted. Cells on another labelled class are excluded from both metrics.
+   - **(a) What is scored and what is not.** Only the cells in N are scored: the cells **on** an obstacle (G) and the cells **next to** an obstacle (N ∖ G, the ring, 11751 cells). "Not ground truth" here means only that ring, not the whole scene. Every other cell is ignored, even if the model fills it, so the ring is what makes false alarms countable: a filled cell far from every obstacle is never counted. Cells on another labelled class are excluded from both metrics.
    - **(b) The 2 × 2 table.** Each scored cell is either filled or empty, and either on an obstacle or next to one:
 
      | | on an obstacle (G) | next to an obstacle (N ∖ G) |
@@ -238,10 +238,10 @@ Plain words first, the formula last. Every number is read from the run reports, 
      | **model left empty** | missed | correct empty |
 
      "Correct empty" enters neither metric.
-   - **(c) Recall** = hit / (hit + missed) = |O_t ∩ G| / |G|. *Did it rebuild the obstacles?* The denominator is every obstacle cell (19600); it depends only on the ground truth. So recall cannot be gamed by leaving things out, but it ignores false alarms.
+   - **(c) Recall** = hit / (hit + missed) = |O_t ∩ G| / |G|. *Did it rebuild the obstacles?* The denominator is every obstacle cell (12687); it depends only on the ground truth. So recall cannot be gamed by leaving things out, but it ignores false alarms.
    - **(d) Precision** = hit / (hit + false alarm) = |O_t ∩ G| / |O_t ∩ N|. *When it fills something, is it real?* The denominator is every filled scored cell; it depends on the model. Filling everything near obstacles raises recall and lowers precision. This is why both are read together, and why the reading rule asks for higher recall *without lower precision*.
    - **IoU** (intersection over union) = hit / (hit + missed + false alarm) = |O_t ∩ G| / |(O_t ∪ G) ∩ N|. In words: the overlap between what the model filled and the obstacles, divided by everything either of them covers in the scored area. It puts both kinds of error in one number: a miss and a false alarm each lower it. Correct-empty cells do not enter it. It is always ≤ min(recall, precision). It is a summary only: the reading rule uses recall and precision.
-   - **(e) Worked example.** The stock arm's drawn run in may_short_grass at t = 0.5, with its real counts: 5420 hits, 14180 missed, 1011 false alarms → recall 0.277, precision 0.843, IoU 0.263. These are one run; the tables give mean ± std over the repeats.
+   - **(e) Worked example.** The stock arm's drawn run in june_tall_grass at t = 0.5, with its real counts: 4320 hits, 8367 missed, 1176 false alarms → recall 0.341, precision 0.786, IoU 0.312. These are one run; the tables give mean ± std over the repeats.
    - **(f) Pooled vs mean over objects.** Recall, precision and IoU are each reported in two ways. They differ only in how the objects are combined.
      - **Pooled** (T94): add up the cells of all objects first, then divide once. Pooled recall = Σ_k |O_t ∩ G_k| / Σ_k |G_k| = all hits / all obstacle cells; pooled precision = all hits / all filled scored cells. Every *cell* weighs the same, so objects with many cells (tall trunks, big bushes) dominate.
      - **Mean over objects** (T95): score each object k on its own, inside its own grown box N_k with its own obstacle cells G_k, then take the plain average: mean recall = (1/K) Σ_k recall_k, and likewise precision and IoU. Every *object* weighs the same, however small. K counts only the objects where the ratio is defined (a non-zero denominator): an object with no filled cell in its box has no precision and is left out of the precision mean. A filled cell inside several objects' grown boxes counts as a false alarm of each of them. Likewise, inside object k's grown box, a filled cell on a different obstacle (for example a bush beside the trunk) counts as a false alarm of k, because k's own cells are only those inside k's box.
@@ -268,7 +268,7 @@ Plain words first, the formula last. Every number is read from the run reports, 
 **How to read this figure**
 - **What is plotted:** recall (left) and precision (right) recomputed at each cut-off t from 0.2 to 0.9 (15 evenly spaced values). Solid lines are pooled and dashed lines are the mean over objects. The line is the median repeat. Each line has its own shaded band: at each t, the lowest and highest value of that same curve (pooled or mean over objects) over the 5 repeats of the arm. The pooled band is shaded more strongly than the mean band. Dotted lines mark the table cut-offs 0.5, 0.8.
 - **Solid vs dashed:** solid = *pooled* (all objects' cells counted together, so large objects dominate); dashed = *mean over objects* (each object scored on its own, then averaged, so every object counts once). Full definitions and an example: point 5(f).
-- **Definitions:** see point 5. Only recall and precision are plotted; IoU is in the tables. Recall = hit / (hit + missed) has all 19600 obstacle cells as its denominator; precision = hit / (hit + false alarm) has every filled scored cell as its denominator.
+- **Definitions:** see point 5. Only recall and precision are plotted; IoU is in the tables. Recall = hit / (hit + missed) has all 12687 obstacle cells as its denominator; precision = hit / (hit + false alarm) has every filled scored cell as its denominator.
 - **How the curves move:** raising t fills fewer cells, so recall can only fall and precision usually rises.
 - **When one arm beats another:** its line is higher and its band does not overlap the other arm's band of the same kind (pooled with pooled, mean with mean).
 - **Why t runs from 0.2 to 0.9:** the extremes are left out because they say nothing about the model. At t = 0 every cell counts as filled (recall 1, precision = the share of obstacle cells). At t ≈ 1 precision rests on a handful of cells and jumps.
@@ -276,16 +276,16 @@ Plain words first, the formula last. Every number is read from the run reports, 
 
 ## Values used, per session
 
-| value | may_short_grass | june_tall_grass |
+| value | june_tall_grass | may_short_grass |
 |---|---|---|
 | Voxel (cell) edge (m) | 0.521933 | 0.521933 |
 | Margin, tree_trunk (m) | 0.522 | 0.522 |
 | Margin, rock (m) | 0.665 | 0.665 |
-| Margin, bush_or_small_tree (m) | 1.069 | 0.953 |
-| Scored range (m) | 56.18 | 40.18 |
+| Margin, bush_or_small_tree (m) | 0.953 | 1.069 |
+| Scored range (m) | 40.18 | 56.18 |
 | Vertical half field of view (degrees) | 44.8 | 44.8 |
-| Cells on obstacles, whole scene | 19600 | 12687 |
-| Cells next to obstacles, whole scene | 16407 | 11751 |
+| Cells on obstacles, whole scene | 12687 | 19600 |
+| Cells next to obstacles, whole scene | 11751 | 16407 |
 | Repeats per arm | 5 | 5 |
 | P2 cut-offs (first = binding) | 0.5, 0.8 | 0.5, 0.8 |
 | Curve range, from | 0.2 | 0.2 |

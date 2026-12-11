@@ -94,7 +94,7 @@ if NERFSTUDIO_AVAILABLE:
         test_block_count: Optional[int] = None
         """None = neurad's per-sensor LINSPACE split (every ~1/(1-f)-th frame is test). K = the test
         set is K contiguous time blocks, the same for every sensor, centred at k/(K+1) of the
-        window (T60). Set from the session config's split.test_block_count by submit_run.py."""
+        window (T60). Set from the session config's split.test_block_count by run_variant.py."""
         test_block_core_fraction: float = WHOLE_BLOCK_CORE_FRACTION
         """Fraction c of each T60 block, around its centre, that is the eval split (T62). The rest
         of the block is guard: not trained on, not evaluated or rendered. 1.0 = the whole block.
@@ -102,20 +102,20 @@ if NERFSTUDIO_AVAILABLE:
         eval_whole_test_blocks: bool = False
         """True = training's ``val`` eval covers every held-out frame, guard included (T65): the whole
         T60 blocks, or every T71 instant; renders (``test``/``eval``) keep the cores / the T72
-        subset. Set by splatad_run.sbatch."""
+        subset. Set by splatad_run.sh."""
         test_split_method: Optional[str] = None
         """``shared_interleaved`` = every ~1/(1-f)-th lidar sweep is test and camera holds out the
         frames nearest those sweeps (T71); test_block_count and test_block_core_fraction are then
         ignored. ``middle_blocks`` = the T60 blocks (needs test_block_count). None = middle_blocks
         when test_block_count is set (config.yml files saved before this field), else neurad's
-        LINSPACE. Set from the session config's split.method by submit_run.py."""
+        LINSPACE. Set from the session config's split.method by run_variant.py."""
         test_render_fraction: float = WHOLE_TEST_RENDER_FRACTION
         """Fraction r of the T71 held-out instants, evenly spaced, that is the eval split (T72); the
         other held-out frames are guard (not trained on, not rendered). 1.0 = every held-out frame.
         Needs shared_interleaved. Set from the session config's split.test_render_fraction."""
         render_frame_selection_file: Optional[Path] = None
         """JSON ``{"camera": [frame indices], "lidar": [...]}``; set only by render-only jobs
-        (scripts/slurm/render_only.sbatch) in a copy of a run's config.yml. With it, the ``test``/``eval``
+        in a copy of a run's config.yml. With it, the ``test``/``eval``
         split is exactly these guard frames (T66) instead of the cores / render subset; ``val`` and
         ``train`` are unchanged. Needs guard frames: test blocks with a core fraction < 1, or the
         shared interleaved split with a render fraction < 1. None (also for config.yml files saved

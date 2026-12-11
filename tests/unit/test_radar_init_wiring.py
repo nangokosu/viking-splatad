@@ -1,9 +1,9 @@
 """Deployment regressions for the radar-variant method resolution and the batch script's method wiring.
 
 The training method is chosen by the run profile (`radar_variant`), not by the session YAML:
-- resolution through `submit_run.profile_radar_variant_options` and the stale-session-key refusal;
-- the text of `splatad_run.sbatch` (one ns-train command; seed methods add seed flags only).
-The executed behaviour of the batch script is covered by `test_radar_variant_sbatch.py`.
+- resolution through `profiles.profile_radar_variant_options` and the stale-session-key refusal;
+- the text of `splatad_run.sh` (one ns-train command; seed methods add seed flags only).
+The executed behaviour of the batch script is covered by `test_radar_variant_run_script.py`.
 """
 
 import importlib.util
@@ -11,26 +11,22 @@ import re
 from pathlib import Path
 
 import pytest
-import yaml
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-SUBMIT_SCRIPT = PROJECT_ROOT / "scripts" / "slurm" / "submit_run.py"
-BATCH_SCRIPT = PROJECT_ROOT / "scripts" / "slurm" / "splatad_run.sbatch"
+BATCH_SCRIPT = PROJECT_ROOT / "scripts" / "run" / "splatad_run.sh"
 # Seed opacity written into the synthetic session YAML; the resolver must hand it back unchanged.
 SYNTHETIC_SEED_OPACITY = 0.25
 SYNTHETIC_SESSION_NAME = "synthetic"
 
 
 def _load_submit_module():
-    """Load ``submit_run.py`` without requiring it to be a Python package.
+    """The profile helpers module (``viking_splatad.run.profiles``).
 
     Returns:
-        The executed module object.
+        The module object.
     """
-    module_spec = importlib.util.spec_from_file_location("radar_submit_run", SUBMIT_SCRIPT)
-    module = importlib.util.module_from_spec(module_spec)
-    module_spec.loader.exec_module(module)
-    return module
+    from viking_splatad.run import profiles
+    return profiles
 
 
 def _synthetic_session_config(**extra_radar_settings) -> dict:
@@ -81,9 +77,9 @@ def test_method_resolution_supports_stock_and_initialization_only():
     assert default_anchor_options["inputs_dir"] == "radar_inputs/synthetic_profile"
 
 
-def test_method_resolution_rejects_loss_branch_and_absolute_artifact_path(tmp_path):
+def test_method_resolution_rejects_loss_branch_and_absolute_artifact_path():
     """Bad variants, unsafe anchor paths and stale session keys are refused, never silently resolved."""
-    # An unknown variant name (including the removed loss-only method name) is refused.
+    # An unknown variant name (including the removed splatad-radar-lidar method name) is refused.
     with pytest.raises(ValueError, match="radar_variant"):
         _resolve({"radar_variant": "splatad-radar-lidar"})
     # An absolute or traversing anchor profile cannot select a local path.
@@ -91,19 +87,13 @@ def test_method_resolution_rejects_loss_branch_and_absolute_artifact_path(tmp_pa
         _resolve({"radar_variant": "init", "radar_anchor_profile": "/personal/radar_inputs"})
     with pytest.raises(ValueError, match="radar_anchor_profile"):
         _resolve({"radar_variant": "init", "radar_anchor_profile": "../escape"})
-    # The variant and the loss-only profile flag are mutually exclusive.
-    with pytest.raises(ValueError, match="mutually exclusive"):
-        _resolve({"radar_variant": "init", "radar_loss_only": True})
-    # A stale session YAML still carrying a moved key is refused by session_radar_lidar_options.
+    # A stale session YAML still carrying a moved key is refused by profile_radar_variant_options.
     submit_module = _load_submit_module()
-    config_directory = tmp_path / "sessions"
-    config_directory.mkdir()
+    config = {"profiles": {"synthetic_profile": {}}}
     for stale_key, stale_value in (("method", "splatad-radar-init"), ("radar_inputs_dir", "radar_inputs")):
         session_config = _synthetic_session_config(**{stale_key: stale_value})
-        (config_directory / f"{SYNTHETIC_SESSION_NAME}.yaml").write_text(yaml.safe_dump(session_config))
         with pytest.raises(ValueError, match=f"splatad.{stale_key}"):
-            submit_module.session_radar_lidar_options(
-                SYNTHETIC_SESSION_NAME, tmp_path / "data", config_directory)
+            submit_module.profile_radar_variant_options(config, session_config, "synthetic_profile")
 
 
 def test_batch_script_keeps_literal_stock_command_and_separate_radar_command():

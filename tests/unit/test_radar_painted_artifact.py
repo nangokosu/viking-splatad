@@ -5,13 +5,13 @@ import json
 import numpy as np
 import pytest
 
-from tests.unit.test_loss_only_artifact import synthetic_artifact
+from tests.unit.test_unpainted_artifact import synthetic_artifact
 from viking_splatad.contract.splatad_contract import validate_radar_inputs
 from viking_splatad.dataset.run_split import file_sha256
 from viking_splatad.radar_init.artifact import (
     anchor_split, crop_anchor_arrays, load_verified_anchors, validate_anchor_arrays,
 )
-from viking_splatad.radar_init.build import build_loss_only_artifact
+from viking_splatad.radar_init.build import build_unpainted_artifact
 from viking_splatad.radar_init.seeds import NEUTRAL_GREY_RGB
 from viking_splatad.splatad.viking_conversions import open_dataset_view
 
@@ -37,7 +37,7 @@ def build_unpainted(tmp_path):
     """
     root, settings, config, calibration, options, _ = synthetic_artifact(tmp_path)
     output = tmp_path / "anchors"
-    build_loss_only_artifact(root, config, settings, options, output, calibration)
+    build_unpainted_artifact(root, config, settings, options, output, calibration)
     return root, settings, output, "synthetic"
 
 

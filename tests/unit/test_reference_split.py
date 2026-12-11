@@ -19,7 +19,7 @@ import numpy as np
 import pytest
 
 from tests.unit.test_run_split import write_synthetic_dataset
-from tests.unit.test_slurm_submit import load_submit_module
+from tests.unit.test_run_profiles import load_submit_module
 from viking_splatad.config import load_session_config
 from viking_splatad.dataset.reference_split import (
     REFERENCE_RECORD_SCHEMA,
@@ -309,37 +309,51 @@ def test_check_script_flags_different_chunk_files(tmp_path, capsys):
     assert "chunk_files" in capsys.readouterr().out
 
 
-def fake_gate_commands(issued_commands: List[List[str]], reference_exit: int):
-    """run_command stand-in: every gate command passes except the reference check, which exits ``reference_exit``."""
-    def fake_run_command(command, capture_output=True, input_text=None):
-        """Record the command; git status is clean."""
-        issued_commands.append(list(command))
-        is_reference_check = any("16_check_reference_split.py" in part for part in command)
-        return subprocess.CompletedProcess(command, reference_exit if is_reference_check else 0, stdout="", stderr="")
-    return fake_run_command
+RUN_VARIANT_PATH = PROJECT_ROOT / "scripts" / "run_variant.py"
 
 
-def test_gate_runs_the_reference_check_for_a_session_with_a_record(monkeypatch):
-    """june_tall_grass has a committed record: the gate runs scripts/16 on its dataset and fails when it exits 1."""
-    submit_module = load_submit_module()
-    issued_commands: List[List[str]] = []
-    monkeypatch.setattr(submit_module, "run_command", fake_gate_commands(issued_commands, 0))
-    submit_module.run_gates("june_tall_grass")
-    reference_commands = [command for command in issued_commands
-                          if any("16_check_reference_split.py" in part for part in command)]
-    assert len(reference_commands) == 1 and "june_tall_grass" in reference_commands[0]
-    monkeypatch.setattr(submit_module, "run_command", fake_gate_commands([], 1))
-    with pytest.raises(submit_module.GateFailure, match="reference split"):
-        submit_module.run_gates("june_tall_grass")
+def load_run_variant_module():
+    """Load scripts/run_variant.py (a script, not a package module).
+
+    Returns:
+        The executed module.
+    """
+    module_spec = importlib.util.spec_from_file_location("run_variant_for_gates", RUN_VARIANT_PATH)
+    module = importlib.util.module_from_spec(module_spec)
+    module_spec.loader.exec_module(module)
+    return module
 
 
-def test_gate_skips_the_reference_check_for_a_session_without_a_record(monkeypatch):
-    """A session with no record (e.g. the may_chunks0_1_smoke dataset) is gated by the old three gates only."""
-    submit_module = load_submit_module()
-    issued_commands: List[List[str]] = []
+def fake_gate_scripts(issued_scripts: List[str], failing_script: str, module):
+    """run_script stand-in: record the script name; the one named ``failing_script`` raises GateFailure."""
+    def fake_run_script(script_name, arguments, failure_message):
+        """Record the script; fail only the chosen one."""
+        issued_scripts.append(script_name)
+        if script_name == failing_script:
+            raise module.GateFailure(failure_message)
+    return fake_run_script
+
+
+def test_gate_runs_the_reference_check_for_a_session_with_a_record(monkeypatch, tmp_path):
+    """june_tall_grass has a committed record: the gate runs scripts/16 on its dataset and fails when it fails."""
+    run_variant = load_run_variant_module()
+    issued_scripts: List[str] = []
+    monkeypatch.setattr(run_variant, "run_script", fake_gate_scripts(issued_scripts, "", run_variant))
+    run_variant.run_gates("june_tall_grass", "june_scene_a_cam", tmp_path, None)
+    assert issued_scripts.count("16_check_reference_split.py") == 1
+    monkeypatch.setattr(run_variant, "run_script", fake_gate_scripts([], "16_check_reference_split.py", run_variant))
+    with pytest.raises(run_variant.GateFailure, match="reference split"):
+        run_variant.run_gates("june_tall_grass", "june_scene_a_cam", tmp_path, None)
+
+
+def test_gate_skips_the_reference_check_for_a_session_without_a_record(monkeypatch, tmp_path):
+    """A session with no record (e.g. the may_chunks0_1_smoke dataset) is gated by the contract only."""
+    run_variant = load_run_variant_module()
+    issued_scripts: List[str] = []
     # may_short_grass gained a record (2026-11-06), so the example is a dataset that has none.
     session_without_record = "may_chunks0_1_smoke"
-    assert not (submit_module.REFERENCE_SPLIT_DIRECTORY / f"{session_without_record}.json").exists()
-    monkeypatch.setattr(submit_module, "run_command", fake_gate_commands(issued_commands, 1))
-    submit_module.run_gates(session_without_record)
-    assert not any("16_check_reference_split.py" in part for command in issued_commands for part in command)
+    assert not (run_variant.REFERENCE_SPLIT_DIRECTORY / f"{session_without_record}.json").exists()
+    monkeypatch.setattr(run_variant, "run_script", fake_gate_scripts(issued_scripts, "16_check_reference_split.py",
+                                                                      run_variant))
+    run_variant.run_gates(session_without_record, "may_scene_a", tmp_path, None)
+    assert "16_check_reference_split.py" not in issued_scripts

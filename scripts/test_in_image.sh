@@ -3,12 +3,11 @@
 # host's Python or libraries. Reproducibility rule: CLAUDE.md, "Project rules" 9.
 #
 # Usage:  scripts/test_in_image.sh                        # full suite
-#         scripts/test_in_image.sh python scripts/affected_tests.py --run
-#         scripts/test_in_image.sh python -m pytest -q tests/unit/test_slurm_submit.py
+#         scripts/test_in_image.sh python -m pytest -q tests/unit/test_run_profiles.py
 #
 # Environment overrides: VIKING_IMAGE (default viking-splatad:cu118);
 #   VIKING_WRITABLE_DIR = one repo-relative directory to mount read-write over the read-only repo
-#   (e.g. runs/<run>/renders for scripts/22_export_supersplat_ply.py). The directory must exist.
+#   (e.g. runs/<run>/renders). The directory must exist.
 set -eu
 
 # Step 1: repo root (this script lives in <root>/scripts/) and the image to use.

@@ -4,23 +4,21 @@ The held-out set is every ~1/(1-f)-th lidar sweep (neurad's LINSPACE on the refe
 for every other sensor, the frames nearest those sweeps; only an evenly spaced fraction r of the
 held-out instants is rendered test, the rest is guard. Covered here: the transforms (known answers
 derived in the tests), the CPU rebuild (build_run_split, scripts/09), the session config ->
-submit_run.py -> splatad_run.sbatch plumbing, scripts/12's guard check, and (when torch + patched
+run_variant.py -> splatad_run.sh plumbing, scripts/12's guard check, and (when torch + patched
 neurad-studio are importable) the real dataparser agreeing with the rebuild.
 """
 
 import json
 import math
-import types
 from pathlib import Path
 
 import numpy as np
 import pytest
 import yaml
 
-from tests.unit.test_block_split import SBATCH_PATH, SESSION_CONFIG_DIRECTORY, _neurad_ready
-from tests.unit.test_render_only_job import load_prepare_rerender_module
+from tests.unit.test_block_split import RUN_SCRIPT_PATH, SESSION_CONFIG_DIRECTORY, _neurad_ready
 from tests.unit.test_run_split import run_script, write_renders, write_synthetic_dataset
-from tests.unit.test_slurm_submit import load_submit_module
+from tests.unit.test_run_profiles import load_submit_module
 from viking_splatad.dataset.run_split import (
     GUARD_SPLIT_NAME,
     SHARED_INTERLEAVED_SPLIT_METHOD,
@@ -315,7 +313,7 @@ def test_script_refuses_disagreeing_split_methods(tmp_path):
     assert not (run_dir / "split.json").exists()
 
 
-# ---- session config -> submit_run.py -> splatad_run.sbatch -----------------------------------------
+# ---- session config -> run_variant.py -> splatad_run.sh -----------------------------------------
 
 def write_session(config_directory: Path, session_name: str, split_settings: dict) -> None:
     """Write a minimal session config holding only the given ``split`` mapping."""
@@ -333,13 +331,6 @@ def test_real_sessions_use_the_same_shared_interleaved_split():
             session_name, Path("/absent"), SESSION_CONFIG_DIRECTORY) == "shared_interleaved"
         assert submit_module.profile_test_render_fraction(
             {}, session_name, Path("/absent"), SESSION_CONFIG_DIRECTORY) == 0.1
-
-
-def test_smoke_profile_renders_a_fifth_of_the_held_out_instants():
-    """The smoke profile overrides r to 0.2 (with its f = 0.8), and its A4500 variant inherits it."""
-    profiles = load_submit_module().load_slurm_config()["profiles"]
-    assert profiles["smoke"]["test_render_fraction"] == 0.2
-    assert profiles["smoke_a4500"]["test_render_fraction"] == 0.2
 
 
 def test_render_fraction_precedence_and_refusals(tmp_path):
@@ -380,50 +371,30 @@ def test_profile_train_fraction_skips_the_block_limit_for_shared_interleaved(tmp
 def test_job_environment_exports_split_method_and_render_fraction():
     """TEST_SPLIT_METHOD verbatim and TEST_RENDER_FRACTION as the float's repr; both left out when not given."""
     submit_module = load_submit_module()
-    env_marker = {"env_prefix": "/w/stage/envs/splatad-x"}
     profile_settings = {"seed": 1, "max_num_iterations": 10, "steps_per_save": 5, "render_pose_source": "test",
                         "render_downscale_factor": 1}
     job_environment = submit_module.build_job_environment(
-        profile_settings, "s", "run", "a" * 40, "/w/stage", env_marker,
+        profile_settings, "s", "run", "a" * 40, Path("/code"), Path("/data"), Path("/runs"),
         test_split_method="shared_interleaved", test_render_fraction=0.1)
     assert job_environment["TEST_SPLIT_METHOD"] == "shared_interleaved"
     assert job_environment["TEST_RENDER_FRACTION"] == repr(0.1)
-    bare_environment = submit_module.build_job_environment(profile_settings, "s", "run", "a" * 40, "/w/stage",
-                                                           env_marker)
+    bare_environment = submit_module.build_job_environment(profile_settings, "s", "run", "a" * 40, Path("/code"), Path("/data"), Path("/runs"))
     assert "TEST_SPLIT_METHOD" not in bare_environment and "TEST_RENDER_FRACTION" not in bare_environment
 
 
-def test_sbatch_records_and_passes_split_method_and_render_fraction():
-    """splatad_run.sbatch writes both to job_info.txt and passes them to viking-data when set."""
-    sbatch_text = SBATCH_PATH.read_text()
-    assert 'echo "TEST_SPLIT_METHOD: $TEST_SPLIT_METHOD"' in sbatch_text
-    assert 'echo "TEST_RENDER_FRACTION: $TEST_RENDER_FRACTION"' in sbatch_text
-    assert '--test-split-method "$TEST_SPLIT_METHOD"' in sbatch_text
-    assert '--test-render-fraction "$TEST_RENDER_FRACTION"' in sbatch_text
-    train_command = sbatch_text[sbatch_text.index("ns-train splatad"):]
+def test_run_script_records_and_passes_split_method_and_render_fraction():
+    """splatad_run.sh writes both to job_info.txt and passes them to viking-data when set."""
+    run_script_text = RUN_SCRIPT_PATH.read_text()
+    assert 'echo "TEST_SPLIT_METHOD: $TEST_SPLIT_METHOD"' in run_script_text
+    assert 'echo "TEST_RENDER_FRACTION: $TEST_RENDER_FRACTION"' in run_script_text
+    assert '--test-split-method "$TEST_SPLIT_METHOD"' in run_script_text
+    assert '--test-render-fraction "$TEST_RENDER_FRACTION"' in run_script_text
+    train_command = run_script_text[run_script_text.index("ns-train splatad"):]
     train_command = train_command[:train_command.index("\nTRAIN_END_SECONDS")]
     assert '${TEST_SPLIT_ARGS[@]+"${TEST_SPLIT_ARGS[@]}"}' in train_command
 
 
 # ---- scripts/12: guard frames of a shared interleaved run -----------------------------------------
-
-def _shared_trainer_config(render_fraction: float) -> types.SimpleNamespace:
-    """Object shaped like a shared interleaved run's config.yml (block fields dormant)."""
-    dataparser = types.SimpleNamespace(test_block_count=2, test_block_core_fraction=0.1,
-                                       test_split_method="shared_interleaved", test_render_fraction=render_fraction)
-    datamanager = types.SimpleNamespace(dataparser=dataparser)
-    return types.SimpleNamespace(pipeline=types.SimpleNamespace(datamanager=datamanager))
-
-
-def test_prepare_rerender_accepts_shared_runs_with_guard_and_refuses_without(tmp_path):
-    """r < 1 leaves guard frames to re-render; r = 1 has none, whatever the dormant block fields say."""
-    prepare_module = load_prepare_rerender_module()
-    selection_path = tmp_path / "selection.json"
-    prepared = prepare_module.set_render_frame_selection(_shared_trainer_config(0.1), selection_path)
-    assert prepared.pipeline.datamanager.dataparser.render_frame_selection_file == selection_path
-    with pytest.raises(ValueError, match="no guard frames"):
-        prepare_module.set_render_frame_selection(_shared_trainer_config(1.0), selection_path)
-
 
 # ---- the real dataparser ---------------------------------------------------------------------------
 

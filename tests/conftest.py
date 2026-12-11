@@ -12,7 +12,7 @@ Three guards, all of which only ever make a run STRICTER:
 given (no file, directory or node id narrower than them), no ``-k``, no ``--deselect``, the ``-m``
 expression is the one from the ini ``addopts``, and the run was neither collect-only nor stopped
 early. Any narrower run (one file, ``-k``, ``-m real_data``, ``-x``) skips guard 3, so developers
-and ``scripts/affected_tests.py --run`` keep working. ``scripts/test_in_image.sh`` with no arguments
+can run single files. ``scripts/test_in_image.sh`` with no arguments
 runs ``python -m pytest -q -p no:cacheprovider`` = the whole default suite = guard 3 applies.
 Guards 1 and 2 are on for every run.
 """

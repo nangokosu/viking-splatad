@@ -70,7 +70,7 @@
   },
   "git": {
     "dirty": true,
-    "head_sha": "009ae26e8b41b8e2d526cb9b45ec17af43e6c9d3"
+    "head_sha": "f57beccb8d779036d0f0d278e055cbcfbf895080"
   },
   "input_sha256": {
     "data/gt/june_tall_grass/cuboids.json": "e4e1e73d112a5db16cc8e513cb24dc88d434e84672b813a500dffbde69d5e53d",
@@ -95,7 +95,6 @@
     0.5,
     0.8
   ],
-  "profile_set": "campaign",
   "reported_numbers": {
     "arms_scene_outcome_counts": {
       "difference": {

@@ -1,4 +1,4 @@
-"""P2 evaluation of one or more runs: occupancy from the trained Gaussians on the GT grid (PLAN §5).
+"""P2 evaluation of one or more runs: occupancy from the trained Gaussians on the GT grid.
 
 P1 (scripts/13) asks what a lidar at the eval poses would see; P2 asks what the model contains. A
 trunk kept behind grass Gaussians is invisible in P1 and shows up only here, and geometry the
@@ -13,7 +13,7 @@ Per run:
    temporary folder that is deleted afterwards;
 4. T81 peak-alpha occupancy on every scored cell (each Gaussian's sigma(o) in the voxel holding its
    mean, T57 3-sigma tails elsewhere); occupied = probability >= the P1 threshold. T57's centre sample
-   alone misses SplatAD's thin Gaussians at the GT voxel size (docs/research/p2_estimator_diagnostic/);
+   alone misses SplatAD's thin Gaussians at the GT voxel size;
 5. per class (group ``obstacles`` first, then each class; cells on another annotated class's GT are
    removed from the class's neighbourhood): P1 and P2 voxel recall, precision and IoU over the whole
    scene, pooled over cells and averaged over objects (T94/T95), P2 at each threshold of
@@ -172,7 +172,7 @@ def require_complete_run(job_info: Dict[str, str], run_dir: Path) -> None:
 
 
 def run_profile(project_root: Path, run_id: str) -> str:
-    """The Slurm profile a run was submitted with, from the ledger ``runs/submitted.tsv``.
+    """The profile a run was started with, from the ledger ``runs/submitted.tsv``.
 
     Args:
         project_root: Repo root.

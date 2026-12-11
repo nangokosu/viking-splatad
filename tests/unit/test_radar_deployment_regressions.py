@@ -6,12 +6,10 @@ import shlex
 import pytest
 import torch
 
-from tests.unit.test_render_memory_and_resume import (
-    FAILED_IN_RENDER_JOB_INFO_TEXT,
-    HEAD_SHA,
+from tests.unit.test_render_painting_and_run_script import (
     RUN_ID,
     RUN_ITERATIONS,
-    run_sbatch,
+    run_splatad_script,
 )
 from viking_splatad.splatad.radar_lidar_loss import compute_radar_lidar_loss
 
@@ -41,11 +39,10 @@ def test_transparent_supported_gaussian_has_finite_loss_and_opacity_gradient():
     assert result.supported_gaussian_count == 1
 
 
-@pytest.mark.parametrize("resuming", [False, True])
-def test_radar_job_uses_registered_method_directory_and_parser_local_seed_option(tmp_path, resuming):
-    """Mocked jobs train or resume and pass the same radar checkpoint to every output step."""
-    training_method = "splatad-radar-lidar"
-    train_dir = tmp_path / "stage" / "runs" / RUN_ID / "train" / "may_short_grass" / training_method / RUN_ID
+def test_radar_job_uses_registered_method_directory_and_parser_local_seed_option(tmp_path):
+    """Mocked jobs train and pass the same radar checkpoint to every output step."""
+    training_method = "splatad-radar-init-lidar"
+    train_dir = tmp_path / "runs" / RUN_ID / "train" / "may_short_grass" / training_method / RUN_ID
     checkpoint_dir = train_dir / "nerfstudio_models"
     checkpoint_dir.mkdir(parents=True)
     (train_dir / "config.yml").write_text("synthetic radar config")
@@ -57,25 +54,18 @@ def test_radar_job_uses_registered_method_directory_and_parser_local_seed_option
         "RADAR_LIDAR_GATE_QUANTILE": "0.5",
         "RADAR_LIDAR_GATE_CHUNK_SIZE": "1",
     }
-    if resuming:
-        extra_environment.update(RESUME_AFTER_TRAINING="True", RESUME_GIT_SHA=HEAD_SHA)
-    completed, calls, job_info = run_sbatch(
-        tmp_path, extra_environment, FAILED_IN_RENDER_JOB_INFO_TEXT if resuming else "", True
-    )
+    completed, calls, job_info = run_splatad_script(tmp_path, extra_environment, "", True)
     assert completed.returncode == 0, completed.stderr
     assert "end_utc:" in job_info
     tokenized_calls = [shlex.split(call) for call in calls]
     train_calls = [arguments for arguments in tokenized_calls if arguments[0] == "ns-train"]
-    if resuming:
-        assert train_calls == []
-    else:
-        assert len(train_calls) == 1
-        train_arguments = train_calls[0]
-        assert train_arguments[1] == training_method
-        assert train_arguments.index("--radar-inputs-dir") > train_arguments.index("viking-data")
-        seed_option_index = train_arguments.index("--radar-inputs-dir")
-        assert train_arguments[seed_option_index + 1] == str(tmp_path / "stage/data/may_short_grass/radar_inputs")
-        assert "--pipeline.datamanager.dataparser.radar-inputs-dir" not in train_arguments
+    assert len(train_calls) == 1
+    train_arguments = train_calls[0]
+    assert train_arguments[1] == training_method
+    assert train_arguments.index("--radar-inputs-dir") > train_arguments.index("viking-data")
+    seed_option_index = train_arguments.index("--radar-inputs-dir")
+    assert train_arguments[seed_option_index + 1] == str(tmp_path / "data/may_short_grass/radar_inputs")
+    assert "--pipeline.datamanager.dataparser.radar-inputs-dir" not in train_arguments
     # Both the render-config writer and lidar renderer must load this method's checkpoint config.
     for script_name, option_name in (
         ("12_prepare_rerender.py", "--train-config"),

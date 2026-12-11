@@ -33,7 +33,7 @@ from viking_splatad.eval.rendered_pointcloud import (
     points_to_map_voxels,
 )
 
-# Run-record files (scripts/09, submit_run.py render) and render folders (runs/RUN_FOLDER_GLOSSARY.md).
+# Run-record files (scripts/09) and render folders.
 SPLIT_RECORD_FILE_NAME = "split.json"
 SELECTION_FILE_NAME = "selection.json"
 JOB_INFO_FILE_NAME = "job_info.txt"
@@ -41,7 +41,7 @@ RERENDERS_DIRECTORY_NAME = "rerenders"
 LIDAR_RENDER_SUBDIR = Path("renders") / "test" / "lidar"
 # split.json render_check key of the lidar test renders.
 LIDAR_TEST_RENDER_CHECK_KEY = "lidar/test"
-# job_info.txt line of a render-only job whose renders equal its selection (render_only.sbatch).
+# job_info.txt line of a render-only job whose renders equal its selection.
 RERENDER_CHECK_MATCH_LINE = "render_check: match"
 # Dataset and session locations relative to the project root.
 DATASETS_RELATIVE_DIR = Path("data") / "intermediate"

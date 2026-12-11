@@ -12,12 +12,12 @@ import cv2
 import numpy as np
 import pytest
 
-from tests.unit.test_loss_only_artifact import synthetic_artifact
+from tests.unit.test_unpainted_artifact import synthetic_artifact
 from viking_splatad.dataset.writer import FRAME_FILE_PATTERN, write_dataset
 from viking_splatad.radar_init.artifact import (
     ARTIFACT_SCHEMA, PAINTED_ARTIFACT_SCHEMA, UNPAINTED_CAMERA_STAMP_NS, load_verified_anchors,
 )
-from viking_splatad.radar_init.build import build_loss_only_artifact, source_digest
+from viking_splatad.radar_init.build import build_unpainted_artifact, source_digest
 from viking_splatad.radar_init.seeds import NEUTRAL_GREY_RGB
 from viking_splatad.splatad.viking_conversions import open_dataset_view
 
@@ -150,10 +150,10 @@ def test_painted_anchor_colour_is_the_pixel_its_mean_projects_to(tmp_path):
 
 
 def test_unpainted_build_is_schema_one_without_rgb(tmp_path):
-    """Regression: build_loss_only_artifact keeps writing Neel's schema /1 artifact, unchanged."""
+    """Regression: build_unpainted_artifact keeps writing Neel's schema /1 artifact, unchanged."""
     root, settings, config, calibration, options, _ = synthetic_artifact(tmp_path)
     output = tmp_path / "anchors"
-    build_loss_only_artifact(root, config, settings, options, output, calibration)
+    build_unpainted_artifact(root, config, settings, options, output, calibration)
     arrays, metadata = load_verified_anchors(output, root, "synthetic", settings)
     assert metadata["schema"] == ARTIFACT_SCHEMA
     assert metadata["gaussian_initialization"] is False
@@ -176,9 +176,9 @@ def run_script_07(tmp_path, monkeypatch, profile, extra_arguments=()):
 
     Args:
         tmp_path: Holds the dataset directory ``<tmp>/<session>`` (its manifest names that
-            session, so submit_run resolves the real session config).
+            session, so run_variant resolves the real session config).
         monkeypatch: pytest monkeypatch.
-        profile: Profile name from configs/slurm.yaml.
+        profile: Profile name from configs/profiles.yaml.
         extra_arguments: Extra command-line arguments.
 
     Returns:

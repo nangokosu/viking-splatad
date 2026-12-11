@@ -49,7 +49,7 @@ class ArmRun:
         arm: Arm the run is drawn for or counted in (an override keeps the arm it stands in for).
         run_dir: Run folder.
         cells: Cells archive arrays (``load_cells``).
-        profile: Slurm profile of the run (ledger, else the arm's campaign profile).
+        profile: Run profile of the run (ledger, else the arm's campaign profile).
     """
 
     arm: str

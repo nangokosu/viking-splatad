@@ -1,6 +1,6 @@
 """Per-run P2 inputs on the shared scored cells: P1 hits and the Gaussian factors.
 
-P2 (PLAN §5) scores T81 peak-alpha occupancy from a run's Gaussians on the voxel cells of the scored
+P2 scores T81 peak-alpha occupancy from a run's Gaussians on the voxel cells of the scored
 neighbourhoods. This module builds what scripts/19 needs beside that occupancy, all on the same
 cells: the cells the run's ungated rendered points hit (P1, T68), and the factorized checkpoint
 Gaussians (T56), which need torch and so are exported inside the reference image. It also

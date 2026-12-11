@@ -8,7 +8,7 @@ session:
   bag_dir: data/raw/may_short_grass/extracted/ros2_jazzy/data/2024_05_short_grass_run/bag/short_grass__ros2
   calibration_dir: data/raw/may_short_grass/extracted/ros2_jazzy/calibration
   labels_json: data/raw/may_short_grass/extracted/ros2_jazzy/cuboid_labels/short_and_tall_grass_labels.json
-  # Substring selecting this session's sample (map) in the labels JSON (see reports/may_chunk0_inspection.md).
+  # Substring selecting this session's sample (map) in the labels JSON.
   labels_sample_key: "2024_05"
   output_dir: data/intermediate/may_short_grass
   gt_dir: data/gt/may_short_grass
@@ -18,9 +18,9 @@ session:
 # newly downloaded chunk is picked up by adding its file name (or leaving the list null = all
 # *.mcap files found in bag_dir, sorted by name index).
 window:
-  # Scene A (PLAN.md §1): trunks, low grass here; the same gravel path and birch/pine stand as
-  # June chunks 20-22 (high grass). Chosen by guess-and-check with scripts/02_scene_quicklook.py
-  # (reports/scene_a/). Chunk 9 holds ~25 s standing still (about +27 s to +53 s).
+  # Scene A: trunks, low grass here; the same gravel path and birch/pine stand as
+  # June chunks 20-22 (high grass).
+  # Chunk 9 holds ~25 s standing still (about +27 s to +53 s).
   chunk_files: [short_grass__ros2_7.mcap, short_grass__ros2_8.mcap, short_grass__ros2_9.mcap]
   start_offset_s: null
   end_offset_s: null
@@ -90,42 +90,41 @@ radar:
 split:
   # Fraction of the windowed frames used for training; the rest are held out.
   train_fraction: 0.9
-  # How the held-out frames are chosen (user's choice 2026-11-01, replacing middle_blocks):
+  # How the held-out frames are chosen (replacing middle_blocks):
   #   shared_interleaved: the standard 3DGS hold-out, every X-th frame with X = 1/(1 - train_fraction)
   #     (10 here). The instants are taken from the lidar (every ~10th sweep, neurad's LINSPACE, T71)
   #     and the camera holds out the frame nearest each of those sweeps, so a held-out instant is
   #     never trained on by any sensor. Test frames sit 0.1 s from a training frame: an
   #     interpolation check, like 3DGS's own evaluation.
   #   middle_blocks: two contiguous test stretches (T60, the test_block_* keys below).
-  # Read by scripts/slurm/submit_run.py (TEST_SPLIT_METHOD -> viking-data --test-split-method).
+  # Read by scripts/run_variant.py (TEST_SPLIT_METHOD -> viking-data --test-split-method).
   method: shared_interleaved
   # Only an evenly spaced 10% of the held-out instants is the test split, rendered and fetched (T72);
-  # the other 90% are guard: never trained on, not rendered (re-renderable later, T66). This keeps
-  # the copy back to the Mac at the old size: whole May recording, ~241 held-out sweeps, ~25 rendered.
+  # the other 90% are guard: never trained on, not rendered (re-renderable later, T66).
   # The eval during training uses every held-out frame (T65).
-  # Read by scripts/slurm/submit_run.py (TEST_RENDER_FRACTION -> viking-data --test-render-fraction).
+  # Read by scripts/run_variant.py (TEST_RENDER_FRACTION -> viking-data --test-render-fraction).
   test_render_fraction: 0.1
   # middle_blocks parameters, unused with shared_interleaved (the dataparser ignores them then; they
   # are still exported as TEST_BLOCK_COUNT / TEST_BLOCK_CORE_FRACTION and recorded in config.yml).
   # Test set = this many contiguous time blocks, the same for camera and lidar, centred at k/(K+1)
-  # of the run's window (T60; user's choice 2026-10-26). Blocks stay apart only if
+  # of the run's window (T60). Blocks stay apart only if
   # train_fraction > 1/(K+1).
   test_block_count: 2
   # Central fraction of each test block that is the rendered test split (T62); the rest is guard.
   test_block_core_fraction: 0.1
 
 splatad:
-  # Passed to the dataparser config; see plan contract table.
+  # Passed to the dataparser config.
   load_cuboids: false
   # The method, the radar artifact directory and the loss weight come from the run profile
-  # (configs/slurm.yaml: radar_variant), not from the session.
+  # (configs/profiles.yaml: radar_variant), not from the session.
   # Radar seed opacity follows stock's init_opacities unless a run profile sets radar_seed_opacity.
   # Radar opacity-loss gate (used by the init_loss variant): quantile and chunk size.
   radar_lidar_gate_quantile: 0.95
   radar_lidar_gate_chunk_size: 4096
-  # true = append the recorded Ouster no-returns (lidar_no_return/, written by the converter since
-  # 2026-10-26) as 2000 m "did not return" rays for the ray-drop loss (T55). Needs a dataset
+  # true = append the recorded Ouster no-returns (lidar_no_return/, written by the converter) as
+  # 2000 m "did not return" rays for the ray-drop loss (T55). Needs a dataset
   # extracted with the sidecar; May, B and R must use the same value. Read by
-  # scripts/slurm/submit_run.py (stage refuses a dataset without the sidecar; submit passes it to
+  # scripts/run_variant.py (it refuses a dataset without the sidecar and passes the flag to
   # ns-train as --add-missing-points).
   add_missing_points: true

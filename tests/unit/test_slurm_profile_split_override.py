@@ -5,7 +5,7 @@ single test frame per sensor, so the profile sets its own ``train_fraction`` and
 ``test_block_core_fraction``. The train fraction differs from the manifest, so it reaches the
 dataparser as ``--train-split-fraction-override`` (T27); scripts/09 then finds job_info.txt,
 config.yml and the dataparser's resolution agreeing. Covered here: the resolver, the export, the
-sbatch wiring, the smoke profile's values, and scripts/09 documenting an overridden run.
+run-script wiring, the smoke profile's values, and scripts/09 documenting an overridden run.
 """
 
 import json
@@ -16,8 +16,8 @@ import pytest
 import yaml
 
 from tests.unit.test_run_split import run_script, write_renders, write_synthetic_dataset
-from tests.unit.test_slurm_submit import load_submit_module
-from tests.unit.test_slurm_train_fraction import SBATCH_PATH
+from tests.unit.test_run_profiles import load_submit_module
+from tests.unit.test_slurm_train_fraction import RUN_SCRIPT_PATH
 from viking_splatad.dataset.run_split import build_run_split_with_cores, split_digest
 from viking_splatad.splatad.viking_conversions import open_dataset_view
 
@@ -29,7 +29,7 @@ SESSION_CORE_FRACTION = 0.1
 
 
 def write_session(tmp_path: Path) -> tuple:
-    """A local dataset manifest plus its session config, as submit_run.py reads them.
+    """A local dataset manifest plus its session config, as run_variant.py reads them.
 
     Args:
         tmp_path: pytest temporary directory.
@@ -102,47 +102,26 @@ def test_job_environment_exports_the_override_only_when_given():
     # 1/3 has no short decimal form, so any rounding on the way would change the value.
     exact_fraction = 1 / 3
     job_environment = submit_module.build_job_environment(
-        profile_settings, "s", "run", "a" * 40, "/w/stage", {"env_prefix": "/w/stage/envs/x"},
+        profile_settings, "s", "run", "a" * 40, Path("/code"), Path("/data"), Path("/runs"),
         train_split_fraction=exact_fraction, train_split_fraction_override=exact_fraction)
     assert float(job_environment["TRAIN_SPLIT_FRACTION_OVERRIDE"]) == exact_fraction
     assert job_environment["TRAIN_SPLIT_FRACTION_OVERRIDE"] == job_environment["TRAIN_SPLIT_FRACTION"]
     assert "TRAIN_SPLIT_FRACTION_OVERRIDE" not in submit_module.build_job_environment(
-        profile_settings, "s", "run", "a" * 40, "/w/stage", {"env_prefix": "/w/stage/envs/x"},
+        profile_settings, "s", "run", "a" * 40, Path("/code"), Path("/data"), Path("/runs"),
         train_split_fraction=exact_fraction)
 
 
-def test_sbatch_passes_the_override_only_when_set():
+def test_run_script_passes_the_override_only_when_set():
     """Static check: optional (not required), recorded when set, given to viking-data via an empty-safe array."""
-    sbatch_text = SBATCH_PATH.read_text()
-    required_block = sbatch_text[sbatch_text.index("for required_variable in"):sbatch_text.index("; do")]
+    run_script_text = RUN_SCRIPT_PATH.read_text()
+    required_block = run_script_text[run_script_text.index("for required_variable in"):run_script_text.index("; do")]
     assert "TRAIN_SPLIT_FRACTION_OVERRIDE" not in required_block
-    assert 'echo "TRAIN_SPLIT_FRACTION_OVERRIDE: $TRAIN_SPLIT_FRACTION_OVERRIDE"' in sbatch_text
+    assert 'echo "TRAIN_SPLIT_FRACTION_OVERRIDE: $TRAIN_SPLIT_FRACTION_OVERRIDE"' in run_script_text
     assert ('TRAIN_FRACTION_OVERRIDE_ARGS=(--train-split-fraction-override "$TRAIN_SPLIT_FRACTION_OVERRIDE")'
-            in sbatch_text)
-    train_command = sbatch_text[sbatch_text.index("ns-train splatad"):sbatch_text.index("TRAIN_END_SECONDS=")]
+            in run_script_text)
+    train_command = run_script_text[run_script_text.index("ns-train splatad"):run_script_text.index("TRAIN_END_SECONDS=")]
     viking_data_arguments = train_command[train_command.index("viking-data"):]
     assert '${TRAIN_FRACTION_OVERRIDE_ARGS[@]+"${TRAIN_FRACTION_OVERRIDE_ARGS[@]}"}' in viking_data_arguments
-
-
-def test_smoke_profile_splits_eighty_twenty_and_renders_the_middle_fifth():
-    """User's choice 2026-10-27: smoke trains on 80%, and renders the central 20% of each test block."""
-    smoke_profile = load_submit_module().load_slurm_config()["profiles"]["smoke"]
-    assert (smoke_profile["train_fraction"], smoke_profile["test_block_core_fraction"]) == (0.8, 0.2)
-
-
-def test_smoke_profile_renders_more_than_one_frame_per_block():
-    """Known answer: the smoke window's core holds more than one frame per block at the sensors' rate.
-
-    Each block is W (1 - f) / K long and its core c times that; at the ~10 Hz rate the comment in
-    configs/slurm.yaml cites (~150 frames over the window), that is the frame count below.
-    """
-    smoke_profile = load_submit_module().load_slurm_config()["profiles"]["smoke"]
-    window_seconds = smoke_profile["window_seconds"]
-    # ~150 frames over the window per the profile's own comment, i.e. a frame every 0.1 s.
-    frames_per_second = 150 / window_seconds
-    core_seconds = (window_seconds * (1 - smoke_profile["train_fraction"]) / SESSION_BLOCK_COUNT
-                    * smoke_profile["test_block_core_fraction"])
-    assert core_seconds * frames_per_second > 1
 
 
 def test_script_documents_a_run_whose_profile_overrode_the_train_fraction(tmp_path):
@@ -154,7 +133,7 @@ def test_script_documents_a_run_whose_profile_overrode_the_train_fraction(tmp_pa
                             MANIFEST_TRAIN_FRACTION)
     run_dir = tmp_path / "runs" / "run-o"
     run_dir.mkdir(parents=True)
-    # job_info.txt as splatad_run.sbatch writes it for a profile override.
+    # job_info.txt as splatad_run.sh writes it for a profile override.
     (run_dir / "job_info.txt").write_text(
         "RUN_ID: run-o\nSESSION: synthetic\nGIT_SHA: abc\nTRAIN_SEED: 7\nRENDER_POSE_SOURCE: test\n"
         "DATASET_START_FRACTION: 0.0\nDATASET_END_FRACTION: 1.0\nADD_MISSING_POINTS: True\n"

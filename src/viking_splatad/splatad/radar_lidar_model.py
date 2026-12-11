@@ -3,7 +3,6 @@
 from dataclasses import dataclass, field
 import hashlib
 import json
-import os
 from pathlib import Path
 from typing import Optional, Type
 
@@ -50,7 +49,6 @@ if NERFSTUDIO_AVAILABLE:
         radar_lidar_diagnostics_path: Optional[Path] = None
         """Per-run JSONL evidence; contains counts, calibration and initial tensor hash."""
         radar_lidar_log_interval: int = 100
-        """Coverage cadence specified by PLAN section 4.2."""
 
     class RadarLidarSplatADModel(SplatADModel):
         """Add radar-supported opacity supervision to the stock LiDAR loss."""
@@ -61,7 +59,7 @@ if NERFSTUDIO_AVAILABLE:
             """Run unchanged stock initialization, then add a persistent non-learned weight.
 
             No create_gauss_param_dict override, random sampling, Gaussian append
-            or new optimizer group is introduced by this loss-only model.
+            or new optimizer group is introduced by this model.
             """
             import torch
 
@@ -127,8 +125,7 @@ if NERFSTUDIO_AVAILABLE:
                 means = radar_seeds["means"].to(device=self.device, dtype=self.gauss_params["means"].dtype)
                 covariances = radar_seeds["covariances"].to(device=self.device, dtype=means.dtype)
                 self._radar_support_index = RadarSupportIndex(means, covariances,
-                    self.config.radar_lidar_gate_quantile, self.config.radar_lidar_gate_chunk_size,
-                    workers=int(os.environ.get("SLURM_CPUS_PER_TASK", "1")))
+                    self.config.radar_lidar_gate_quantile, self.config.radar_lidar_gate_chunk_size)
             static_gaussian_mask = self.gauss_params["id"].reshape(-1) >= self.dynamic_actors.actor_sizes.shape[0]
             result = compute_radar_lidar_loss(
                 gaussian_means=self.gauss_params["means"],

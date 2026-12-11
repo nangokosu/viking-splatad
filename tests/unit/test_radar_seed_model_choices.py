@@ -1,5 +1,6 @@
 """User decisions 2026-11-14 on radar seeds: random features_rest, opacity from stock, stock-row hash, contract robustness."""
 
+from pathlib import Path
 import json
 import math
 from types import SimpleNamespace
@@ -7,11 +8,11 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from tests.unit.test_loss_only_artifact import synthetic_artifact
-from tests.unit.test_slurm_submit import load_submit_module
+from tests.unit.test_unpainted_artifact import synthetic_artifact
+from tests.unit.test_run_profiles import load_submit_module
 from viking_splatad.contract.splatad_contract import validate_radar_inputs
 from viking_splatad.dataset.run_split import file_sha256
-from viking_splatad.radar_init.build import build_loss_only_artifact
+from viking_splatad.radar_init.build import build_unpainted_artifact
 
 
 def _neurad_ready() -> bool:
@@ -202,7 +203,7 @@ def test_job_environment_exports_opacity_only_when_set():
     import yaml
 
     submit_module = load_submit_module()
-    slurm_config = submit_module.load_slurm_config(REPOSITORY_ROOT / "configs" / "slurm.yaml")
+    slurm_config = submit_module.load_profiles_config(REPOSITORY_ROOT / "configs" / "profiles.yaml")
     profile_name = "may_scene_a_radar_init_loss"
     session_config = yaml.safe_load((REPOSITORY_ROOT / "configs" / "sessions" / "may_short_grass.yaml").read_text())
     exported = {}
@@ -210,15 +211,14 @@ def test_job_environment_exports_opacity_only_when_set():
         session_config["splatad"] = {**session_config["splatad"], **session_extra}
         options = submit_module.profile_radar_variant_options(slurm_config, session_config, profile_name)
         exported[label] = submit_module.build_job_environment(
-            slurm_config["profiles"][profile_name], "may_short_grass", "run-id", "a" * 40, "/stage",
-            {"env_prefix": "/env"}, radar_lidar_options=options)
+            slurm_config["profiles"][profile_name], "may_short_grass", "run-id", "a" * 40, Path("/code"), Path("/data"), Path("/runs"), radar_lidar_options=options)
     assert "RADAR_SEED_OPACITY" not in exported["unset"]
     assert float(exported["set"]["RADAR_SEED_OPACITY"]) == 0.3
 
 
-def test_sbatch_passes_opacity_flag_only_when_set():
-    """The sbatch no longer requires RADAR_SEED_OPACITY and adds the flag under a set-check."""
-    text = (REPOSITORY_ROOT / "scripts" / "slurm" / "splatad_run.sbatch").read_text()
+def test_run_script_passes_opacity_flag_only_when_set():
+    """The run script no longer requires RADAR_SEED_OPACITY and adds the flag under a set-check."""
+    text = (REPOSITORY_ROOT / "scripts" / "run" / "splatad_run.sh").read_text()
     assert "requires RADAR_SEED_OPACITY" not in text
     flag_line = next(line for line in text.splitlines() if "--pipeline.model.radar-seed-opacity" in line)
     flag_position = text.index(flag_line)
@@ -267,7 +267,7 @@ def _built_artifact(tmp_path):
     """Build a real schema /1 artifact; return (root, settings, output directory)."""
     root, settings, config, calibration, options, _ = synthetic_artifact(tmp_path)
     output = tmp_path / "anchors"
-    build_loss_only_artifact(root, config, settings, options, output, calibration)
+    build_unpainted_artifact(root, config, settings, options, output, calibration)
     return root, settings, output
 
 

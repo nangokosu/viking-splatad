@@ -8,7 +8,6 @@ Exit code 0 if every check passes, 1 otherwise.
 """
 
 import argparse
-import importlib.util
 import sys
 from pathlib import Path
 from typing import Optional, Sequence
@@ -18,34 +17,24 @@ from viking_splatad.contract.splatad_contract import (
     validate_dataset,
     validate_radar_inputs,
 )
+from viking_splatad.run.profiles import profile_radar_split_settings
 
 
 def load_split_settings(code_root: Path, dataset: Path, session: str, profile: str) -> dict:
-    """Resolve the Slurm profile's exact split settings via the submission helper.
+    """Resolve the run profile's exact split settings (configs/profiles.yaml).
 
     Args:
-        code_root: Repository root holding scripts/slurm/submit_run.py.
+        code_root: Repository root holding configs/profiles.yaml.
         dataset: Intermediate dataset directory.
         session: Dataset name (must equal ``dataset.name``; see ``profile_radar_split_settings``).
-        profile: Slurm profile name (for a radar artifact, its anchor profile).
+        profile: Profile name (for a radar artifact, its anchor profile).
 
     Returns:
         The split settings a training job of ``profile`` uses (start/end, train, block and render
         fractions, block count, split method).
-
-    Raises:
-        RuntimeError: If submit_run.py lacks `profile_radar_split_settings`.
     """
-    # Step 1: import submit_run.py by file path (scripts/ is not a package).
-    specification = importlib.util.spec_from_file_location(
-        "submit_helpers", code_root / "scripts/slurm/submit_run.py")
-    helpers = importlib.util.module_from_spec(specification)
-    specification.loader.exec_module(helpers)
-    if not hasattr(helpers, "profile_radar_split_settings"):
-        raise RuntimeError("scripts/slurm/submit_run.py has no profile_radar_split_settings; "
-                           "it is required to check radar inputs against the profile split")
-    # Step 2: the function returns (session_config, split_settings); only the latter is needed.
-    _, split_settings = helpers.profile_radar_split_settings(code_root, dataset, session, profile)
+    # The function returns (session_config, split_settings); only the latter is needed.
+    _, split_settings = profile_radar_split_settings(code_root, dataset, session, profile)
     return split_settings
 
 
@@ -66,7 +55,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--session", default=None,
                         help="session tag required when --radar-inputs-dir is set")
     parser.add_argument("--profile", default=None,
-                        help="Slurm profile whose split the artifact must match (with --radar-inputs-dir)")
+                        help="run profile whose split the artifact must match (with --radar-inputs-dir)")
     parser.add_argument("--require-seed-colours", action="store_true",
                         help="fail unless the radar artifact carries painted seed colours")
     arguments = parser.parse_args(argv)

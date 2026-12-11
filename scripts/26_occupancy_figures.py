@@ -1,11 +1,10 @@
 """Gaussian-occupancy figure suite of one session: cross-arm comparison figures.
 
-Reads each arm's campaign runs (the arm's repeats of the ``eval.figures.campaign_profiles`` profile, or with
-``--profile-set presentation`` its single 30k run of ``eval.figures.presentation_profiles``), draws ONE
+Reads each arm's campaign runs (the arm's repeats of the ``eval.figures.campaign_profiles`` profile), draws ONE
 run per arm (the median repeat on ``eval.figures.representative_metric`` of ``<run>/eval/gaussian_occupancy.json``,
 or the folder given by ``--run arm=<dir>``, which may be a run of another arm or stand in for an arm without
 campaign runs) and writes PNGs plus a ``figures_manifest.json`` into ``reports/gaussian_occupancy/figures/<session>/``
-(``reports/gaussian_occupancy/figures_30k/<session>/`` for the presentation set; or ``--output-dir``).
+(or ``--output-dir``).
 Everything is read-only on the runs, GT and session data.
 
 Figures:
@@ -29,15 +28,13 @@ Run loading, consistency checks, hashing, failure bookkeeping and manifests live
 Usage (isolated viz environment, which has PyVista and matplotlib):
     uv run --project viz python scripts/26_occupancy_figures.py --session june_tall_grass
         [--run stock=<dir> --run radar_init=<dir> --run radar_init_loss=<dir>] [--output-dir <dir>]
-        [--profile-set {campaign,presentation}]
 """
 
 import argparse
-import importlib.util
 import json
 import sys
 import time
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -46,6 +43,7 @@ import yaml
 
 from viking_splatad.eval.p2_cells import p2_cell_outcomes
 from viking_splatad.eval.detection import load_cuboids_json
+from viking_splatad.run.profiles import read_ledger
 from viking_splatad.viz.figure_grids import arm_difference_sets
 from viking_splatad.viz.figure_metrics import class_ids_for_name, occupancy_samples, threshold_curves
 from viking_splatad.viz.figure_runs import FigureSettings, load_figure_settings, resolve_arm_runs
@@ -82,17 +80,7 @@ from viking_splatad.viz.scored_boxes import class_box_counts, select_scored_cubo
 EVAL_CONFIG_PATH = PROJECT_ROOT / "configs" / "eval.yaml"
 LEDGER_PATH = PROJECT_ROOT / "runs" / "submitted.tsv"
 RUNS_DIR = PROJECT_ROOT / "runs"
-SUBMIT_RUN_PATH = PROJECT_ROOT / "scripts" / "slurm" / "submit_run.py"
 DEFAULT_OUTPUT_ROOT = PROJECT_ROOT / "reports" / "gaussian_occupancy" / "figures"
-# Output root of the presentation (30k, one run per arm) figures; the session name is appended.
-PRESENTATION_OUTPUT_ROOT = PROJECT_ROOT / "reports" / "gaussian_occupancy" / "figures_30k"
-# Profile sets of ``--profile-set``: the 20k campaign (repeats) or the 30k presentation runs (one per arm).
-PROFILE_SET_CAMPAIGN = "campaign"
-PROFILE_SET_PRESENTATION = "presentation"
-PROFILE_SET_CHOICES = (PROFILE_SET_CAMPAIGN, PROFILE_SET_PRESENTATION)
-# Default output root per profile set.
-OUTPUT_ROOT_BY_PROFILE_SET = {PROFILE_SET_CAMPAIGN: DEFAULT_OUTPUT_ROOT,
-                              PROFILE_SET_PRESENTATION: PRESENTATION_OUTPUT_ROOT}
 GT_DIR = PROJECT_ROOT / "data" / "gt"
 CUBOIDS_FILE_NAME = "cuboids.json"
 
@@ -269,14 +257,13 @@ class FigureContext:
         threshold: Binding threshold ``p2_thresholds[0]``.
         curve_grid: Threshold grid of the curves (contains every P2 threshold).
         drawn: arm -> the run drawn for it.
-        repeats: arm -> its runs of the chosen profile set (the 20k repeats, or the 30k presentation run);
+        repeats: arm -> its runs (the 20k repeats);
             [] when an override stands in.
         git: ``git_state`` result.
         arms_info: arm -> manifest entry on how its run was chosen.
         hashes: sha256 recorder of every input read.
         scored_boxes: GT boxes to draw when ``cuboids_path`` is None (tests); otherwise loaded by the figure.
         cuboids_path: GT cuboid file the figure loads its scored boxes from (hashed when used).
-        profile_set: ``campaign`` (20k repeats) or ``presentation`` (one 30k run per arm); recorded in the manifest.
     """
 
     session: str
@@ -293,7 +280,6 @@ class FigureContext:
     hashes: HashRecorder
     scored_boxes: List[Any] = field(default_factory=list)
     cuboids_path: Optional[Path] = None
-    profile_set: str = PROFILE_SET_CAMPAIGN
 
     @property
     def reference_cells(self) -> Dict[str, np.ndarray]:
@@ -411,8 +397,6 @@ def context_manifest(context: FigureContext, scope_label: str, figures: Mapping[
         binding_threshold=context.threshold, p2_thresholds=context.p2_thresholds,
         representative_metric=context.settings.representative_metric, arms_info=context.arms_info,
         figures=figures, hashes=context.hashes.scope, reported_numbers=reported_numbers)
-    # The profile set tells a reader whether the arms are 20k repeats or single 30k runs.
-    manifest["profile_set"] = context.profile_set
     return manifest
 
 
@@ -843,25 +827,9 @@ def build_argument_parser() -> argparse.ArgumentParser:
     parser.add_argument("--run", action="append", default=[], metavar="ARM=DIR",
                         help="draw this run folder for the arm instead of its median repeat (repeatable)")
     parser.add_argument("--output-dir", type=Path, default=None,
-                        help="cross-arm output folder (default reports/gaussian_occupancy/figures/<session>, "
-                             "or figures_30k/<session> with --profile-set presentation)")
-    parser.add_argument("--profile-set", choices=PROFILE_SET_CHOICES, default=PROFILE_SET_CAMPAIGN,
-                        help="runs behind the figures: the 20k campaign repeats (default) or the 30k "
-                             "presentation run per arm")
+                        help="cross-arm output folder (default reports/gaussian_occupancy/figures/<session>)")
     parser.add_argument("--eval-config", type=Path, default=EVAL_CONFIG_PATH, help="default: configs/eval.yaml")
     return parser
-
-
-def load_submit_run_module() -> Any:
-    """Import scripts/slurm/submit_run.py by path (for ``read_ledger``).
-
-    Returns:
-        The module.
-    """
-    module_spec = importlib.util.spec_from_file_location("submit_run_for_occupancy_figures", SUBMIT_RUN_PATH)
-    module = importlib.util.module_from_spec(module_spec)
-    module_spec.loader.exec_module(module)
-    return module
 
 
 def build_context(arguments: argparse.Namespace) -> FigureContext:
@@ -881,16 +849,11 @@ def build_context(arguments: argparse.Namespace) -> FigureContext:
     eval_section = yaml.safe_load(Path(arguments.eval_config).read_text())["eval"]
     settings = load_figure_settings(eval_section)
     session = arguments.session
-    # Step 0: the profile set picks the profile map and the footer text printed under every figure.
-    if arguments.profile_set == PROFILE_SET_PRESENTATION:
-        profiles_by_session = settings.presentation_profiles
-        settings = replace(settings, footer_note=settings.presentation_footer_note)
-    else:
-        profiles_by_session = settings.campaign_profiles
+    profiles_by_session = settings.campaign_profiles
     if session not in profiles_by_session:
         raise ValueError(f"unknown session {session!r}; known: {sorted(profiles_by_session)}")
     overrides = parse_run_overrides(arguments.run, settings.arm_order)
-    ledger_rows = load_submit_run_module().read_ledger(LEDGER_PATH)
+    ledger_rows = read_ledger(LEDGER_PATH)
     # Step 1: runs per arm of the chosen profile set, then the loaded runs, the consistency checks and the drawn
     # run per arm.
     campaign_profiles = profiles_by_session[session]
@@ -911,7 +874,7 @@ def build_context(arguments: argparse.Namespace) -> FigureContext:
         threshold=selection.binding_threshold, curve_grid=curve_grid, drawn=selection.drawn,
         repeats=selection.repeats, git=git_state(PROJECT_ROOT), arms_info=selection.arms_info,
         hashes=HashRecorder(),
-        cuboids_path=cuboids_path, profile_set=arguments.profile_set)
+        cuboids_path=cuboids_path)
 
 
 def main(argument_list: Optional[List[str]] = None) -> int:
@@ -935,7 +898,7 @@ def main(argument_list: Optional[List[str]] = None) -> int:
         print(f"{arm}: drawn {context.drawn[arm].run_id} ({context.arms_info[arm]['drawn_by']})")
     any_failed = False
     # Step 2: the cross-arm figures.
-    output_dir = arguments.output_dir or OUTPUT_ROOT_BY_PROFILE_SET[arguments.profile_set] / context.session
+    output_dir = arguments.output_dir or DEFAULT_OUTPUT_ROOT / context.session
     any_failed |= generate_arm_figures(context, output_dir).any_failed()
     print(f"done in {time.time() - start_time:.1f} s; {'SOME FIGURES FAILED' if any_failed else 'all figures written'}")
     return EXIT_FAILED if any_failed else EXIT_OK

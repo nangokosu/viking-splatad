@@ -14,10 +14,8 @@ import viking_splatad
 from viking_splatad.registry import PLANNED_TRANSFORM_IDS, TRANSFORM_REGISTRY
 
 TESTS_ROOT = Path(__file__).parent
-# Golden record of the registry; changing it is itself audited by scripts/affected_tests.py.
 MANIFEST_PATH = TESTS_ROOT / "fixtures" / "transform_manifest.json"
 
-# covers_rules (shared with scripts/affected_tests.py) lives in scripts/, which is not a package.
 SCRIPTS_DIRECTORY = TESTS_ROOT.parent / "scripts"
 if str(SCRIPTS_DIRECTORY) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIRECTORY))
@@ -35,8 +33,7 @@ def import_all_package_modules() -> None:
 def collect_covered_transform_ids() -> dict:
     """Statically scan test files for ``covers("T<n>")`` markers.
 
-    Static AST scanning keeps the check independent of which tests pytest selected. The matcher
-    is shared with scripts/affected_tests.py (scripts/covers_rules.py).
+    Static AST scanning keeps the check independent of which tests pytest selected.
 
     Returns:
         Mapping transform id -> list of "file::test_function" that cover it.
@@ -161,8 +158,7 @@ def test_registry_matches_the_committed_manifest():
     """Removing a @transform or editing PLANNED_TRANSFORM_IDS shows up as a diff of the manifest.
 
     Regenerate after an intended change (in the reference image) by dumping ``live_manifest()``
-    with ``json.dumps(..., indent=2, sort_keys=True)`` into tests/fixtures/transform_manifest.json;
-    scripts/affected_tests.py flags that file as SUSPICIOUS, so the edit is reviewed.
+    with ``json.dumps(..., indent=2, sort_keys=True)`` into tests/fixtures/transform_manifest.json.
     """
     golden_manifest = json.loads(MANIFEST_PATH.read_text())
     differences = manifest_differences(live_manifest(), golden_manifest)

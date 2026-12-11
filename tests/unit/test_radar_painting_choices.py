@@ -10,7 +10,7 @@ drops by fx * 0.5 / Z pixels. At Z = ANCHOR_DEPTH_M that is 1.5 px per frame.
 import numpy as np
 import pytest
 
-from tests.unit.test_loss_only_artifact import synthetic_artifact
+from tests.unit.test_unpainted_artifact import synthetic_artifact
 from tests.unit.test_radar_anchor_painting import (
     ANCHOR_DEPTH_M, CAMERA_NAME, LIDAR_NAME, OCCLUDER_DEPTH_M, OCCLUSION_MARGIN_M,
     _all_train_files, _build_painting_fixture, _pixel_anchor_map, _spans_around,
@@ -179,7 +179,7 @@ def test_zero_persistent_anchors_raise_a_clear_error(tmp_path, monkeypatch):
     monkeypatch.setattr(build_module, "persistent_anchors", lambda *arguments: {"means": np.empty((0, 3))})
     root, settings, config, calibration, options, _ = synthetic_artifact(tmp_path)
     with pytest.raises(ValueError, match="no persistent radar anchors"):
-        build_module.build_loss_only_artifact(root, config, settings, options, tmp_path / "out", calibration)
+        build_module.build_unpainted_artifact(root, config, settings, options, tmp_path / "out", calibration)
 
 
 # --- validate_painting_record ---------------------------------------------------------------------

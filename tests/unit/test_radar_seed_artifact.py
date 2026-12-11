@@ -1,6 +1,6 @@
 """Radar-initialization model parameter, ground-truth isolation and dataparser tests (T41).
 
-The dataparser test builds its artifact with the real builder (`build_loss_only_artifact`, plus the
+The dataparser test builds its artifact with the real builder (`build_unpainted_artifact`, plus the
 schema /2 painting helper), so the train-only attachment is checked against a verified artifact.
 """
 
@@ -98,9 +98,9 @@ def _build_parser_fixture(tmp_path, painted: bool):
     """
     import json
 
-    from tests.unit.test_loss_only_artifact import synthetic_artifact
+    from tests.unit.test_unpainted_artifact import synthetic_artifact
     from tests.unit.test_radar_painted_artifact import make_painted
-    from viking_splatad.radar_init.build import build_loss_only_artifact
+    from viking_splatad.radar_init.build import build_unpainted_artifact
 
     dataset_root, split_settings, session_config, calibration, options, _ = synthetic_artifact(tmp_path)
     # Step 1: the parser needs a typed lidar and a session name equal to the dataset directory name.
@@ -113,7 +113,7 @@ def _build_parser_fixture(tmp_path, painted: bool):
     calibration["session"] = dataset_root.name
     # Step 2: build into the session directory so the relative radar_inputs_dir resolves.
     artifact_directory = dataset_root / "radar_inputs"
-    build_loss_only_artifact(dataset_root, session_config, split_settings, options, artifact_directory, calibration)
+    build_unpainted_artifact(dataset_root, session_config, split_settings, options, artifact_directory, calibration)
     artifact_rgb = None
     if painted:
         with np.load(artifact_directory / "radar_seeds.npz", allow_pickle=False) as archive:

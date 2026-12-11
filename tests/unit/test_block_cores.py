@@ -2,8 +2,8 @@
 
 Only the central fraction c of each T60 test block stays test; the rest of the block is guard
 (neither trained on nor rendered). Covered here: the transform (known answers), the CPU rebuild
-in scripts/09 (guard frames, core bounds, agreement checks), the session config -> submit_run.py
--> splatad_run.sbatch plumbing, the profiles rendering test frames only, and (when torch +
+in scripts/09 (guard frames, core bounds, agreement checks), the session config -> run_variant.py
+-> splatad_run.sh plumbing, the profiles rendering test frames only, and (when torch +
 patched neurad-studio are importable) the real dataparser agreeing with the rebuild.
 """
 
@@ -14,9 +14,9 @@ import numpy as np
 import pytest
 import yaml
 
-from tests.unit.test_block_split import SBATCH_PATH, SESSION_CONFIG_DIRECTORY, _neurad_ready
+from tests.unit.test_block_split import RUN_SCRIPT_PATH, SESSION_CONFIG_DIRECTORY, _neurad_ready
 from tests.unit.test_run_split import run_script, write_renders, write_synthetic_dataset
-from tests.unit.test_slurm_submit import load_submit_module
+from tests.unit.test_run_profiles import load_submit_module
 from viking_splatad.dataset.run_split import (
     build_run_split,
     build_run_split_with_blocks,
@@ -250,28 +250,28 @@ def test_job_environment_exports_the_core_fraction():
     profile_settings = {"seed": 1, "max_num_iterations": 1, "steps_per_save": 1,
                         "render_pose_source": "test", "render_downscale_factor": 1}
     job_environment = submit_module.build_job_environment(
-        profile_settings, "s", "run", "a" * 40, "/w/stage", {"env_prefix": "/w/stage/envs/x"},
+        profile_settings, "s", "run", "a" * 40, Path("/code"), Path("/data"), Path("/runs"),
         test_block_core_fraction=0.5)
     assert job_environment["TEST_BLOCK_CORE_FRACTION"] == "0.5"
     assert "TEST_BLOCK_CORE_FRACTION" not in submit_module.build_job_environment(
-        profile_settings, "s", "run", "a" * 40, "/w/stage", {"env_prefix": "/w/stage/envs/x"})
+        profile_settings, "s", "run", "a" * 40, Path("/code"), Path("/data"), Path("/runs"))
 
 
-def test_sbatch_requires_records_and_passes_the_core_fraction():
+def test_run_script_requires_records_and_passes_the_core_fraction():
     """Static check: required, written to job_info.txt, given to viking-data as --test-block-core-fraction."""
-    sbatch_text = SBATCH_PATH.read_text()
-    required_block = sbatch_text[sbatch_text.index("for required_variable in"):sbatch_text.index("; do")]
+    run_script_text = RUN_SCRIPT_PATH.read_text()
+    required_block = run_script_text[run_script_text.index("for required_variable in"):run_script_text.index("; do")]
     assert "TEST_BLOCK_CORE_FRACTION" in required_block
-    job_info_block = sbatch_text[sbatch_text.index("for exported_variable in"):]
+    job_info_block = run_script_text[run_script_text.index("for exported_variable in"):]
     assert "TEST_BLOCK_CORE_FRACTION" in job_info_block[:job_info_block.index("; do")]
-    train_command = sbatch_text[sbatch_text.index("ns-train splatad"):sbatch_text.index("TRAIN_END_SECONDS=")]
+    train_command = run_script_text[run_script_text.index("ns-train splatad"):run_script_text.index("TRAIN_END_SECONDS=")]
     assert '--test-block-core-fraction "$TEST_BLOCK_CORE_FRACTION"' in train_command
 
 
 def test_profiles_render_test_frames_only():
-    """Every Slurm profile renders the test split only: training views are never re-rendered."""
-    profiles = load_submit_module().load_slurm_config()["profiles"]
-    assert {"smoke", "may_scene_a"} <= set(profiles)
+    """Every profile renders the test split only: training views are never re-rendered."""
+    profiles = load_submit_module().load_profiles_config()["profiles"]
+    assert {"may_scene_a", "june_scene_a_cam"} <= set(profiles)
     assert {profile_name: settings["render_pose_source"] for profile_name, settings in profiles.items()} == {
         profile_name: "test" for profile_name in profiles}
 

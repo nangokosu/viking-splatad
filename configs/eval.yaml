@@ -1,12 +1,12 @@
 # Evaluation settings shared by every session (read by scripts/13, 15, 19, 20 and 24).
 # Session-specific inputs (GT folder, labels sample) come from configs/sessions/<session>.yaml.
 eval:
-  # PLAN §5 P1 ungated extraction: a rendered ray gives a point when its accumulation
+  # P1 ungated extraction: a rendered ray gives a point when its accumulation
   # Σw_i = 1 − ∏(1 − α_i) reaches this value. 0.5 = the ray is more likely stopped than not, the
   # same even-odds rule as SplatAD's own ray-drop gate (sigmoid(ray_drop) <= 0.5). P2 occupancy
   # (T57) uses the same value, so P1 and P2 share one opacity cut.
   render_accumulation_threshold: 0.5
-  # Classes scored (PLAN §5 "Classes scored"): matched on the labels file's class id, never on
+  # Classes scored ("Classes scored"): matched on the labels file's class id, never on
   # the name (labels/cuboids.py DEFAULT_CLASS_NAMES and the file's own names differ).
   scored_class_ids:
     tree_trunk: 1
@@ -24,7 +24,7 @@ eval:
   # per run with --radius-meters (scripts/15) or --viz-radius-meters (scripts/13).
   viz_radius_meters: 25.0
   # P2 (scripts/19) T79 detection curve: f_min on an evenly spaced grid over [0, 1] with this many
-  # points, ends included. No f_min is tuned on GT (PLAN §5). 11 points = steps of 0.1: a per-cuboid
+  # points, ends included. No f_min is tuned on GT. 11 points = steps of 0.1: a per-cuboid
   # fraction is a step function of whole cells, so a finer grid adds rows, not information, for
   # cuboids of ~10 GT cells; scripts/20 bands the repeats on this same grid.
   p2_f_min_grid_points: 11
@@ -61,12 +61,10 @@ eval:
     arm_order: [stock, radar_init, radar_init_loss]
     # Display text of each arm in titles and legends.
     arm_labels:
-      stock: "stock"
+      stock: "SplatAD baseline"
       radar_init: "radar init"
       radar_init_loss: "radar init + loss"
     # The 20k campaign profile per session and arm (5 repeats each) behind the statistics.
-    # The 30k presentation profiles (one run per arm) are in presentation_profiles below; draw them with
-    # scripts/26_occupancy_figures.py --profile-set presentation.
     campaign_profiles:
       may_short_grass:
         stock: may_scene_a
@@ -76,17 +74,6 @@ eval:
         stock: june_scene_a_cam
         radar_init: june_scene_a_radar_init_cam
         radar_init_loss: june_scene_a_radar_init_loss_cam
-    # The 30k presentation profile per session and arm (configs/slurm.yaml *_30k, one run each), drawn by
-    # scripts/26 --profile-set presentation into reports/gaussian_occupancy/figures_30k/<session>.
-    presentation_profiles:
-      may_short_grass:
-        stock: may_scene_a_30k
-        radar_init: may_scene_a_radar_init_30k
-        radar_init_loss: may_scene_a_radar_init_loss_30k
-      june_tall_grass:
-        stock: june_scene_a_cam_30k
-        radar_init: june_scene_a_radar_init_cam_30k
-        radar_init_loss: june_scene_a_radar_init_loss_cam_30k
     # Output resolution (dots per inch) of the saved figures.
     dpi: 150
     # Side length (pixels) of one tile.
@@ -124,7 +111,5 @@ eval:
     # repeat on the headline whole-scene pooled P2 recall at the binding threshold 0.5, so the drawn
     # run is neither the arm's best nor its worst. The user chose 20k runs (2026-11-25).
     representative_metric: "obstacles/P2@0.5/recall/pooled"
-    # Printed under every figure of the campaign profile set (the default).
+    # Printed under every figure.
     footer_note: "One run per arm (the median repeat of its 20k arm): illustrative. Arm separation is judged on the 5-repeat spread."
-    # Printed under every figure of the presentation profile set (one 30k run per arm, no repeats).
-    presentation_footer_note: "One 30k run per arm: illustrative. Arm separation is judged on the 20k 5-repeat spread."

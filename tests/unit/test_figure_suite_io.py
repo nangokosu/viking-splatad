@@ -58,7 +58,7 @@ def test_choose_drawn_run_median_or_override():
 
 @pytest.mark.parametrize("only_value", [0.4, None], ids=["defined metric", "undefined metric"])
 def test_choose_drawn_run_single_run_is_drawn_whatever_its_metric(only_value):
-    """One run per arm (the 30k presentation set): that run is drawn, even when its metric is undefined."""
+    """One run per arm : that run is drawn, even when its metric is undefined."""
     only_run = Path("only_run")
     assert suite_io.choose_drawn_run({only_run: only_value}, None) == only_run
 

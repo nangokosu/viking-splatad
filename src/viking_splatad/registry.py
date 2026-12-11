@@ -17,7 +17,7 @@ PLANNED_TRANSFORM_IDS = frozenset(
         "T7a", "T7b", "T7c",
         "T8", "T9a", "T9b", "T10",
         "T11", "T12", "T13", "T14", "T15", "T16", "T17", "T18", "T19",
-        "T20", "T21", "T22", "T23", "T24", "T25", "T26", "T27", "T28",
+        "T20", "T21", "T23", "T26", "T27", "T28",
         "T29", "T30", "T31", "T32", "T33",
         # Radar anchors (one artifact feeds both radar uses): train-only accumulation,
         # resolution covariances, persistence, dataparser frame transform and crop.
@@ -44,15 +44,6 @@ PLANNED_TRANSFORM_IDS = frozenset(
         # P2 peak-alpha voxel occupancy (eval/voxel_occupancy.py): replaces T57's centre sample,
         # which misses SplatAD's thin Gaussians at the GT voxel size.
         "T81",
-        # SuperSplat export (export/): PLY writer, principal axes -> quaternion, SH basis/fit,
-        # per-Gaussian colour baked with the upstream RGBDecoderCNN, observed-scene crop box.
-        "T82", "T83", "T84", "T85", "T86",
-        # SuperSplat export, viewer fixes: driven-path corridor crop (export/crop.py) and the map ->
-        # SuperSplat viewer frame, recentred on the train path with up = -y (export/viewer_frame.py).
-        "T87", "T88",
-        # Inverses used by the colour check and the SH fit: viewer frame -> map frame for points (T89)
-        # and map -> viewer frame for viewing directions (T90).
-        "T89", "T90",
         # A run's exact train/test frames rebuilt without torch (dataset/run_split.py,
         # scripts/09_extract_run_split.py): neurad's time window and per-sensor LINSPACE split.
         "T58", "T59",
@@ -76,8 +67,8 @@ PLANNED_TRANSFORM_IDS = frozenset(
         # the test split becomes exactly the requested guard frames of a finished run.
         "T66",
         # P1 semantic occupancy of rendered test lidar vs GT cuboids (eval/detection.py):
-        # per-class cuboid detection rate and neighbourhood point precision (PLAN §5, T46 part a).
-        "T45", "T46", "T47",
+        # per-class cuboid detection rate and neighbourhood point precision.
+        "T45", "T46",
         # Rendered lidar npz -> points (eval/rendered_pointcloud.py): ungated (accumulation) points
         # rebuilt from the ray raster, and lidar-frame points -> map frame -> GT voxel grid.
         "T67", "T68",

@@ -367,7 +367,7 @@ Plain words first, the formula last. Every number is read from the run reports, 
 4. **Occupancy of a cell** is how solid the model says the cell is, from 0 (empty) to 1 (solid).
    - Each blob adds its opacity to the cell its centre lies in, and a fading share to nearby cells.
    - Blobs combine like stacked tinted glass: light passes through a blob of opacity α with probability (1 − α). So occupancy = 1 − ∏_k(1 − α_k), which grows with every blob but never passes 1.
-   - **Why opacities are combined this way (the source of the definition).** The rule is not new. It reads, at a cell, the same accumulation SplatAD uses to render a lidar ray. The design choice is recorded in PLAN §5 (P2) and `docs/research/evaluation_caveats.md`, "Blocking probability". Quotes are verbatim from the sources below.
+   - **Why opacities are combined this way (the source of the definition).** The rule is not new. It reads, at a cell, the same accumulation SplatAD uses to render a lidar ray.  Quotes are verbatim from the sources below.
      1. **How SplatAD blends Gaussians along a ray.** SplatAD ({splatad_reference}) models the scene as "translucent 3D Gaussians with learnable occupancy o∈(0,1)" (§3.1).
         - **Eq. 4 (§3.2):** [F_p^rgb, F_p] = Σ_i [f_i^rgb, f_i] α_i ∏_{{j=1}}^{{i−1}}(1 − α_j). Each Gaussian's own opacity α_i is multiplied by ∏_{{j<i}}(1 − α_j), the light still left in front of it (the transmittance).
         - **Eq. 5 (§3.2):** α_i = sqrt(|Σ_i^I| / |Σ_i^I + s·I|) · o_i · exp(−½ Δ_iᵀ (Σ_i^I + s·I)⁻¹ Δ_i). The Gaussian's α_i is its learned opacity o_i times its falloff at the ray, projected onto the sensor plane.

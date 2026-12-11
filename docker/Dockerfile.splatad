@@ -21,12 +21,11 @@
 #   * this repo's CPU test suite runs as the last build step, so an image that
 #     builds is an image whose converter/dataparser tests pass inside it.
 #
-# Build (from repo root; amd64 because the cluster GPUs are x86_64 hosts):
+# Build (from repo root; amd64 because the target GPUs are x86_64 hosts):
 #   docker build --platform linux/amd64 -f docker/Dockerfile.splatad \
-#       --build-arg CUDA_ARCHITECTURES="<from cluster nvidia-smi>" \
+#       --build-arg CUDA_ARCHITECTURES="<from nvidia-smi>" \
 #       -t viking-splatad:cu118 .
-# The Slurm cluster cannot run containers; it builds this recipe natively
-# (scripts/slurm/build_env.sbatch, docker/README.md).
+# Run a variant in this image with scripts/run_variant.py (docker/README.md).
 # =============================================================================
 
 # Base image: CUDA 11.8 devel on Ubuntu 22.04, the version neurad-studio's own
@@ -42,8 +41,8 @@ ARG TINY_CUDA_NN_COMMIT=3daa6e5b8b8e0fa17971a1a20acfbb3754494b38
 # CUDA SM architectures to compile kernels for (tiny-cuda-nn + gsplat).
 # Default = neurad-studio's upstream Dockerfile list (covers H100/L40/A40/A100/T4
 # class GPUs); it is a fallback only. Override with the compute capabilities the
-# cluster actually reports (`nvidia-smi --query-gpu=compute_cap --format=csv`
-# on each gpunodes host) to cut build time and image size.
+# GPU reports (`nvidia-smi --query-gpu=compute_cap --format=csv`
+# on the training host) to cut build time and image size.
 ARG CUDA_ARCHITECTURES="90;89;86;80;75"
 
 # Parallel compile jobs for nvcc. Unset (empty) lets the build tools pick the
@@ -131,7 +130,7 @@ RUN git init neurad-studio && cd neurad-studio && \
 # the step above pulled whatever HEAD was. Overwrite it with the pinned SHA.
 # BUILD_CUDA=1 is this fork's switch for ahead-of-time compilation (its setup.py
 # reads BUILD_CUDA; upstream's BUILD_NO_CUDA flag is ignored and would leave the
-# kernels to JIT-compile on every fresh cluster node).
+# kernels to JIT-compile on every fresh node).
 RUN git init splatad && cd splatad && \
     git remote add origin https://github.com/carlinds/splatad.git && \
     git fetch --depth 1 origin "${SPLATAD_COMMIT}" && \
@@ -148,10 +147,6 @@ COPY src /workspace/viking-splatad/src
 COPY tests /workspace/viking-splatad/tests
 COPY configs /workspace/viking-splatad/configs
 COPY scripts /workspace/viking-splatad/scripts
-# Loaded by path in tests/unit/test_readonly_guard.py.
-COPY .claude/hooks/readonly_bash_guard.py /workspace/viking-splatad/.claude/hooks/readonly_bash_guard.py
-# Read by tests/unit/test_render_lidar_script.py (the run-folder glossary must document every npz key).
-COPY runs/RUN_FOLDER_GLOSSARY.md /workspace/viking-splatad/runs/RUN_FOLDER_GLOSSARY.md
 # The final-step pytest pin lives in constraints.txt as a comment (it cannot be a global
 # constraint: neurad-studio[dev] pins an older pytest in the step above).
 RUN python3.10 -m pip install -e "/workspace/viking-splatad[dev]" \
@@ -170,7 +165,7 @@ RUN python -c "import viser; viser.ViserServer()" && ns-install-cli --mode insta
 # 2. ns-train sees the splatad method and our registered dataparser.
 # 3. This repo's default (CPU, non-real-data) test suite passes in this env.
 # (Skip tinycudann import: it requires GPU compute capability detection; we'll
-# verify it works on the actual cluster.)
+# verify it works on the actual GPU host.)
 RUN python3.10 -m pip check && \
     ns-train splatad --help > /dev/null && \
     ns-train splatad viking-data --help > /dev/null && \

@@ -42,14 +42,14 @@ of the input ``.npy`` sweeps):
                          valid_lidar_distance_threshold). No-return rays: depth > 0 and False.
     pred_depth, pred_median_depth, pred_intensity, pred_ray_drop_prob, pred_accumulation
                          [C, H, W, 1] rendered values on the same raster; accumulation =
-                         Σ w_i = 1 − ∏(1 − α_i) along the ray (ungated extraction, PLAN §5 P1).
+                         Σ w_i = 1 − ∏(1 − α_i) along the ray (ungated extraction).
     lidar_to_world       [3, 4] scan pose in the dataparser frame.
     dataparser_transform [3, 4] w2m (map frame -> dataparser frame).
     lidar_to_map         [4, 4] float64 scan pose in the map frame (T50): p_map = lidar_to_map @ p.
     absolute_time_s      [] float64 scan time in the poses.npz time base.
     sweep_index          [] int64 index of the input sweep (poses.npz row).
 
-Usage (inside the SplatAD environment, on a GPU node; see scripts/slurm/splatad_run.sbatch):
+Usage (inside the SplatAD environment, on a CUDA machine; see scripts/run/splatad_run.sh):
     python scripts/08_render_lidar_pointcloud.py --load-config <run>/config.yml \
         --output-path <run>/renders --pose-source train+test --dataset-dir <data>/<session>
 """
@@ -73,8 +73,7 @@ POSES_TIMES_SUFFIX = "__times"
 # nerfstudio's file name for the dataparser transform (trainer.py:291). scripts/10_export_gaussians.py
 # reads it from the train dir; a test keeps the two names equal.
 DATAPARSER_TRANSFORMS_FILE_NAME = "dataparser_transforms.json"
-# Keys of every per-scan npz. runs/RUN_FOLDER_GLOSSARY.md documents each one (a test
-# keeps the two in sync), and render_split refuses to write a file with any other key set.
+# Keys of every per-scan npz; render_split refuses to write a file with any other key set.
 LIDAR_NPZ_KEYS = (
     "pred_points", "pred_points_median", "pred_points_did_return", "gt_points", "raster_pts", "raster_did_return",
     "pred_depth", "pred_median_depth", "pred_intensity", "pred_ray_drop_prob", "pred_accumulation",
@@ -237,7 +236,7 @@ def render_scan(model: Any, scan_lidar: Any, batch: Dict[str, Any]) -> Tuple[Dic
         )
         # Step 4: built-in metrics (depth L2, intensity RMSE, ray-drop accuracy, Chamfer).
         # Ray-drop accuracy is informative only when the raster holds no-return rays, i.e. the run
-        # trained with add_missing_points (prepare_render_config keeps it). See RUN_FOLDER_GLOSSARY.md.
+        # trained with add_missing_points (prepare_render_config keeps it).
         metrics, _ = model.get_image_metrics_and_images(outputs, batch)
 
     def to_float32(tensor: Any) -> np.ndarray:
@@ -262,7 +261,7 @@ def render_scan(model: Any, scan_lidar: Any, batch: Dict[str, Any]) -> Tuple[Dic
         "pred_median_depth": to_float32(outputs["median_depth"]),
         "pred_intensity": to_float32(outputs["intensity"]),
         "pred_ray_drop_prob": to_float32(outputs["ray_drop_prob"]),
-        # Σ w_i per ray (splatad.py:1214): the ungated extraction rule of PLAN §5 P1 thresholds it.
+        # Σ w_i per ray (splatad.py:1214): the ungated extraction rule thresholds it.
         "pred_accumulation": to_float32(outputs["accumulation"]),
     }
     return arrays, {metric_name: float(value) for metric_name, value in metrics.items()}
@@ -316,7 +315,7 @@ def render_split(pipeline: Any, split_name: str, output_path: Path, sweep_stems:
             "absolute_time_s": np.float64(absolute_time_seconds),
             "sweep_index": np.int64(sweep_index),
         }
-        # runs/RUN_FOLDER_GLOSSARY.md documents exactly LIDAR_NPZ_KEYS.
+        # The record holds exactly LIDAR_NPZ_KEYS.
         if set(scan_record) != set(LIDAR_NPZ_KEYS):
             raise ValueError(f"npz keys {sorted(scan_record)} differ from LIDAR_NPZ_KEYS")
         np.savez_compressed(scan_directory / f"{sweep_stem}.npz", **scan_record)

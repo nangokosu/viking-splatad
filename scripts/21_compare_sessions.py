@@ -1,4 +1,4 @@
-"""Compare the radar arms' effect across sessions (May short grass vs June tall grass), PLAN §5.
+"""Compare the radar arms' effect across sessions (May short grass vs June tall grass).
 
 Reads the scripts/20 summaries of two or more sessions. Inside each session, the arms are matched by
 training method (stock ``splatad``, ``splatad-radar-init``, ``splatad-radar-init-lidar``), because
@@ -68,7 +68,7 @@ TERMINOLOGY_NAME = "terminology.md"
 METHOD_ORDER = ("splatad", "splatad-radar-init", "splatad-radar-init-lidar")
 # Plain arm labels: one definition, shared with the reports' whole-scene section.
 METHOD_LABELS = ARM_LABEL_BY_METHOD
-# P1 is read ungated: the binding P1 form (PLAN §5); the gated set is SplatAD's sensor-faithful view.
+# P1 is read ungated: the binding P1 form; the gated set is SplatAD's sensor-faithful view.
 P1_POINT_SET = "ungated"
 # Metrics shown in the markdown (the JSON holds every scripts/20 metric). Classes: the group of all
 # obstacles first, then trunks (the claim), then rocks and bushes, read as controls.

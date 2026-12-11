@@ -1,10 +1,10 @@
 """Rendered test lidar scans -> map-frame point sets (T67, T68), numpy only.
 
 Reads the per-sweep npz files written by ``scripts/08_render_lidar_pointcloud.py`` (keys in
-``runs/RUN_FOLDER_GLOSSARY.md``) and gives, per sweep, two rendered point sets in the lidar frame:
+``LIDAR_NPZ_KEYS``) and gives, per sweep, two rendered point sets in the lidar frame:
 
 * **gated**: ``pred_points`` as saved (SplatAD's rule: ray-drop probability <= 0.5, valid ray);
-* **ungated** (PLAN §5 P1, binding): every valid ray whose accumulation Σw_i = 1 − ∏(1 − α_i)
+* **ungated** (P1, binding): every valid ray whose accumulation Σw_i = 1 − ∏(1 − α_i)
   reaches the threshold, at its rendered depth (T67).
 
 SplatAD builds a point as ``depth · direction(az, el) + v · t_c`` (splatad.py
@@ -225,7 +225,7 @@ def ungated_points_from_raster(
     pred_points: np.ndarray,
     accumulation_threshold: float,
 ) -> np.ndarray:
-    """Points of every valid ray whose rendered accumulation reaches the threshold (PLAN §5 P1).
+    """Points of every valid ray whose rendered accumulation reaches the threshold.
 
     p = depth · d(az, el) + v · (t − shift), the same formula SplatAD uses for ``pred_points``, with v
     and shift recovered from the gated rows (``align_gated_rays``, ``fit_sweep_velocity``).

@@ -43,21 +43,3 @@ def test_spatial_index_requeries_current_gaussian_positions():
     assert radar_support_gate(means, anchors, covariance, 0.95, 1, support_index=index)[0].item()
     means[0, 0] = 100.
     assert not radar_support_gate(means, anchors, covariance, 0.95, 1, support_index=index)[0].item()
-
-
-def test_full_window_smoke_shares_verified_canonical_anchor_artifact():
-    """Only iteration/checkpoint/time budgets change; split/window and GPU remain full-scene."""
-    from tests.unit.test_slurm_submit import load_submit_module
-
-    helpers = load_submit_module()
-    config = helpers.load_slurm_config()
-    full = config["profiles"]["june_loss_only"]
-    smoke = config["profiles"]["june_loss_only_smoke"]
-    assert "window_seconds" not in smoke and "window_start_seconds" not in smoke
-    assert helpers.resolve_job_gres(config, smoke) == config["gres"]
-    for key in set(full) - {"max_num_iterations", "steps_per_save", "time_limit"}:
-        assert smoke[key] == full[key]
-    baseline_options = {"method": "splatad", "loss_weight": 0., "gate_quantile": 0.95,
-                        "chunk_size": 4096, "inputs_dir": None}
-    options = helpers.profile_radar_lidar_options(smoke, baseline_options, "/stage", "june", "smoke", "rev")
-    assert options["inputs_dir"] == "/stage/radar-inputs/june/june_loss_only/rev"

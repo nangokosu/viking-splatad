@@ -92,6 +92,7 @@ def test_patch_is_idempotent_and_fails_loudly_on_drift():
         patch_lidars_source(UPSTREAM_STAND_IN.replace("WOD64 = auto()", "OTHER = auto()"))
 
 
+@pytest.mark.real_data
 @pytest.mark.covers("T28")
 def test_patch_applies_to_real_checkout_source_if_present():
     """The real upstream file (third_party checkout) patches into valid Python."""

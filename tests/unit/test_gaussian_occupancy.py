@@ -21,7 +21,7 @@ from viking_splatad.eval.gaussian_occupancy import (
 )
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-SBATCH_PATH = PROJECT_ROOT / "scripts" / "slurm" / "splatad_run.sbatch"
+RUN_SCRIPT_PATH = PROJECT_ROOT / "scripts" / "run" / "splatad_run.sh"
 RENDER_LIDAR_SCRIPT_PATH = PROJECT_ROOT / "scripts" / "08_render_lidar_pointcloud.py"
 
 
@@ -252,26 +252,19 @@ def test_saved_npz_has_exactly_the_documented_keys(tmp_path):
         np.testing.assert_allclose(saved["dataparser_transform"], w2m, atol=0.0)
 
 
-def test_glossary_documents_every_gaussians_npz_key():
-    """Each gaussians.npz key appears as a `key` table cell in the run-folder glossary."""
-    glossary_text = (PROJECT_ROOT / "runs" / "RUN_FOLDER_GLOSSARY.md").read_text()
-    assert len(set(GAUSSIANS_NPZ_KEYS)) == len(GAUSSIANS_NPZ_KEYS)
-    assert [npz_key for npz_key in GAUSSIANS_NPZ_KEYS if f"| `{npz_key}` |" not in glossary_text] == []
-
-
-def test_sbatch_exports_gaussians_after_the_lidar_render_and_before_the_split_record():
+def test_run_script_exports_gaussians_after_the_lidar_render_and_before_the_split_record():
     """The export runs once, after 08 (same checkpoint), before 09 so a failed export leaves no split.json."""
-    sbatch_text = SBATCH_PATH.read_text()
+    run_script_text = RUN_SCRIPT_PATH.read_text()
     export_call = "scripts/10_export_gaussians.py"
-    assert sbatch_text.count(export_call) == 1
-    export_position = sbatch_text.index(export_call)
-    assert sbatch_text.index("08_render_lidar_pointcloud.py") < export_position
-    assert export_position < sbatch_text.index("09_extract_run_split.py")
-    assert '--output-path "$RUN_DIR/renders/gaussians.npz"' in sbatch_text
+    assert run_script_text.count(export_call) == 1
+    export_position = run_script_text.index(export_call)
+    assert run_script_text.index("08_render_lidar_pointcloud.py") < export_position
+    assert export_position < run_script_text.index("09_extract_run_split.py")
+    assert '--output-path "$RUN_DIR/renders/gaussians.npz"' in run_script_text
 
 
 def test_lidar_render_saves_accumulation():
-    """08's npz key list carries the per-ray accumulation the ungated rule (PLAN §5 P1) needs."""
+    """08's npz key list carries the per-ray accumulation the ungated rule needs."""
     module_spec = importlib.util.spec_from_file_location("render_lidar_pointcloud", RENDER_LIDAR_SCRIPT_PATH)
     render_module = importlib.util.module_from_spec(module_spec)
     module_spec.loader.exec_module(render_module)

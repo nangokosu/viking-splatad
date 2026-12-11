@@ -1,0 +1,379 @@
+#!/bin/bash
+# One SplatAD run (train + render + evaluation inputs) of one variant on one CUDA machine.
+#
+# Run it inside the reference image (docker/Dockerfile.splatad, tag viking-splatad:cu118), or in any
+# environment where `ns-train` (neurad-studio with this repo's SplatAD extensions) works.
+#
+# Started by scripts/run_variant.py, which checks the gates, resolves the profile
+# (configs/profiles.yaml) and exports every variable below. Everything the run writes goes to
+# $RUNS_ROOT/<run_id>.
+#
+# Required environment (exported by scripts/run_variant.py):
+#   RUN_ID DATA_ROOT RUNS_ROOT SESSION GIT_SHA CODE_DIR  (CODE_DIR = the repository root;
+#   the dataset is $DATA_ROOT/$SESSION)
+#   MAX_NUM_ITERATIONS STEPS_PER_SAVE TRAIN_SEED RENDER_POSE_SOURCE RENDER_DOWNSCALE_FACTOR
+#   DATASET_START_FRACTION DATASET_END_FRACTION  (time window; 0 and 1 = whole recording)
+#   ADD_MISSING_POINTS  (True/False: the session config's splatad.add_missing_points; True appends
+#                        the dataset's recorded no-returns, lidar_no_return/, as 2000 m rays)
+#   TRAIN_SPLIT_FRACTION  (the dataset manifest's session.train_fraction, passed to viking-data so
+#                          config.yml records the fraction the dataparser actually uses; the
+#                          profile's train_fraction instead, when it sets one)
+#   TEST_BLOCK_COUNT  (the session config's split.test_block_count: the test set is that many
+#                      contiguous time blocks shared by camera and lidar, T60; recorded in config.yml;
+#                      ignored by the dataparser when TEST_SPLIT_METHOD is shared_interleaved)
+#   TEST_BLOCK_CORE_FRACTION  (the session config's split.test_block_core_fraction: only the central
+#                              fraction of each block is the test split, T62; the rest is guard,
+#                              neither trained on nor rendered; recorded in config.yml; ignored
+#                              with shared_interleaved)
+#   MINIMUM_EVAL_POINTS  (the profile's minimum number of whole-stretch evals per run)
+#   STEPS_PER_EVAL_ALL_IMAGES  (the eval interval k = (N-1)//MINIMUM_EVAL_POINTS, T63, derived by
+#                               run_variant.py; ns-train --steps-per-eval-all-images)
+#   TRAIN_METHOD RADAR_LIDAR_LOSS_WEIGHT RADAR_LIDAR_GATE_QUANTILE RADAR_LIDAR_GATE_CHUNK_SIZE
+#   (the selected method and the radar opacity-loss settings; when TRAIN_METHOD is unset or splatad,
+#    all four default below, so older stock jobs still start)
+# Optional:
+#   RADAR_INPUTS_DIR  (required by every radar method: the anchor artifact; absolute, or relative to
+#                      $DATA_ROOT/$SESSION)
+#   RADAR_SEED_OPACITY  (optional override for the seed methods; unset = stock init_opacities)
+#   RADAR_LIDAR_AUTO_WEIGHT RADAR_DIAGNOSTICS_PATH  (loss methods; default False and
+#                                                    <run dir>/radar_diagnostics.jsonl)
+#   TRAIN_LIDAR_ONLY  (True = lidar-only training, no photometric loss; default False)
+#   TRAIN_SPLIT_FRACTION_OVERRIDE  (set only when the profile has its own train_fraction; equal to
+#                                   TRAIN_SPLIT_FRACTION, passed as --train-split-fraction-override so
+#                                   the dataparser splits with it instead of the manifest's value, T27)
+#   TEST_SPLIT_METHOD  (the session config's split.method; set by run_variant.py for every run.
+#                       shared_interleaved = every ~1/(1-f)-th lidar sweep and the camera frames
+#                       nearest it are held out, T71; middle_blocks = the T60 blocks. Unset = the
+#                       dataparser decides from TEST_BLOCK_COUNT, as for runs before the variable)
+#   TEST_RENDER_FRACTION  (the profile's or session's test_render_fraction; set by run_variant.py for
+#                          every run: an evenly spaced fraction of the held-out instants is the
+#                          test split, rendered; the rest is guard, T72. Unset = 1.0)
+#
+# The ns-render step loads <run dir>/render_config/config.yml, the run's config.yml with point
+# painting off (scripts/12_prepare_rerender.py write-run-config): painting cached the whole training
+# set twice inside ns-render and OOM-killed job 222994. scripts/08 turns it off itself.
+#
+# After training, the overfitting plot script (scripts/11) writes <run dir>/overfitting/ (train-vs-test
+# curves); its outcome goes to job_info.txt (overfitting_plot:) and end_utc requires it to be written.
+# split.json (scripts/09) also records what training evaluated (selection.eval_during_training_s, counts val).
+
+# Fail on any error, unset variable, or failure inside a pipeline.
+set -euo pipefail
+
+# Older stock jobs have no radar settings. Default only to the disabled stock
+# method; an enabled radar method must receive all its settings explicitly.
+TRAIN_METHOD=${TRAIN_METHOD:-splatad}
+if [ "$TRAIN_METHOD" = splatad ]; then
+  RADAR_LIDAR_LOSS_WEIGHT=${RADAR_LIDAR_LOSS_WEIGHT:-0}
+  RADAR_LIDAR_GATE_QUANTILE=${RADAR_LIDAR_GATE_QUANTILE:-unused}
+  RADAR_LIDAR_GATE_CHUNK_SIZE=${RADAR_LIDAR_GATE_CHUNK_SIZE:-unused}
+fi
+
+# ---- check the required variables (set -u alone would give a less clear message) ----------
+for required_variable in RUN_ID DATA_ROOT RUNS_ROOT SESSION GIT_SHA CODE_DIR TRAIN_METHOD \
+    MAX_NUM_ITERATIONS STEPS_PER_SAVE TRAIN_SEED RENDER_POSE_SOURCE RENDER_DOWNSCALE_FACTOR \
+    DATASET_START_FRACTION DATASET_END_FRACTION ADD_MISSING_POINTS TRAIN_SPLIT_FRACTION \
+    TEST_BLOCK_COUNT TEST_BLOCK_CORE_FRACTION \
+    RADAR_LIDAR_LOSS_WEIGHT RADAR_LIDAR_GATE_QUANTILE RADAR_LIDAR_GATE_CHUNK_SIZE \
+    MINIMUM_EVAL_POINTS STEPS_PER_EVAL_ALL_IMAGES; do
+  if [ -z "${!required_variable:-}" ]; then
+    echo "ERROR: $required_variable is not set (start with scripts/run_variant.py)" >&2
+    exit 1
+  fi
+done
+
+# ---- (a) run directory and job_info.txt -----------------------------------------------------
+# RUN_DIR holds everything the job writes.
+RUN_DIR="$RUNS_ROOT/$RUN_ID"
+JOB_INFO="$RUN_DIR/job_info.txt"
+mkdir -p "$RUN_DIR"
+{
+  echo "hostname: $(hostname)"
+  echo "start_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "TRAIN_LIDAR_ONLY: ${TRAIN_LIDAR_ONLY:-False}"
+  echo "RADAR_LIDAR_AUTO_WEIGHT: ${RADAR_LIDAR_AUTO_WEIGHT:-False}"
+  echo "RADAR_DIAGNOSTICS_PATH: ${RADAR_DIAGNOSTICS_PATH:-}"
+  for exported_variable in RUN_ID SESSION DATA_ROOT RUNS_ROOT GIT_SHA CODE_DIR TRAIN_METHOD \
+      MAX_NUM_ITERATIONS STEPS_PER_SAVE TRAIN_SEED RENDER_POSE_SOURCE RENDER_DOWNSCALE_FACTOR \
+      DATASET_START_FRACTION DATASET_END_FRACTION ADD_MISSING_POINTS TRAIN_SPLIT_FRACTION \
+      TEST_BLOCK_COUNT TEST_BLOCK_CORE_FRACTION \
+      RADAR_LIDAR_LOSS_WEIGHT RADAR_LIDAR_GATE_QUANTILE RADAR_LIDAR_GATE_CHUNK_SIZE \
+      MINIMUM_EVAL_POINTS STEPS_PER_EVAL_ALL_IMAGES; do
+    echo "$exported_variable: ${!exported_variable:-}"
+  done
+  # Recorded only when set, so runs without a profile override keep their old job_info.txt keys.
+  if [ -n "${TRAIN_SPLIT_FRACTION_OVERRIDE:-}" ]; then
+    echo "TRAIN_SPLIT_FRACTION_OVERRIDE: $TRAIN_SPLIT_FRACTION_OVERRIDE"
+  fi
+  # Likewise the split method and render fraction (scripts/09 checks them against config.yml).
+  if [ -n "${TEST_SPLIT_METHOD:-}" ]; then
+    echo "TEST_SPLIT_METHOD: $TEST_SPLIT_METHOD"
+  fi
+  if [ -n "${TEST_RENDER_FRACTION:-}" ]; then
+    echo "TEST_RENDER_FRACTION: $TEST_RENDER_FRACTION"
+  fi
+  echo "TRAIN_METHOD: $TRAIN_METHOD"
+  # Every radar method has an inputs directory; only the seed methods have a seed opacity, so
+  # the key is written only when it is set (no method list here: the selection in (d) validates it).
+  if [ "$TRAIN_METHOD" != splatad ]; then
+    echo "RADAR_INPUTS_DIR: ${RADAR_INPUTS_DIR:-}"
+  fi
+  if [ -n "${RADAR_SEED_OPACITY:-}" ]; then
+    echo "RADAR_SEED_OPACITY: $RADAR_SEED_OPACITY"
+  fi
+  echo "gpu (name, compute_cap, memory.total, driver_version):"
+  nvidia-smi --query-gpu=name,compute_cap,memory.total,driver_version --format=csv,noheader
+} > "$JOB_INFO"
+cat "$JOB_INFO"
+
+# ---- (b) environment ---------------------------------------------------------------------
+# This checkout's src/ goes first on sys.path, ahead of any installed copy (PYTHONPATH entries
+# precede site-packages .pth paths), so the code is exactly the checkout's.
+export PYTHONPATH="$CODE_DIR/src${PYTHONPATH:+:$PYTHONPATH}"
+# The radar method input checks happen in (d), next to ns-train. The method registration is also
+# exported here, so ns-render and the scripts after training find the radar method specs. The
+# literal must equal RADAR_METHOD_REGISTRATION in (d) (tests/unit/test_radar_review_fixes.py compares them).
+if [ "$TRAIN_METHOD" != splatad ]; then
+  export NERFSTUDIO_METHOD_CONFIGS="splatad-radar-init=viking_splatad.splatad.radar_init_method:RADAR_INIT_METHOD_SPEC,splatad-radar-init-lidar=viking_splatad.splatad.radar_init_lidar_method:RADAR_INIT_LIDAR_METHOD_SPEC"
+fi
+# Caches inside the run dir, so nothing depends on (or writes to) $HOME.
+mkdir -p "$RUN_DIR/.cache/torch"
+export TORCH_HOME="$RUN_DIR/.cache/torch" XDG_CACHE_HOME="$RUN_DIR/.cache"
+
+# ---- (c) GPU sanity check: CUDA visible, CUDA extensions load, code comes from the checkout ----
+python -c "import torch, gsplat.csrc, tinycudann, viking_splatad; \
+assert torch.cuda.is_available(), 'CUDA not available'; \
+print('gpu_check:', torch.cuda.get_device_name(0), torch.cuda.get_device_capability(0)); \
+print('viking_splatad_from:', viking_splatad.__file__)" | tee -a "$JOB_INFO"
+
+# ---- (d) train --------------------------------------------------------------------------
+# --eval-whole-test-blocks True is a constant on purpose: every new run evaluates every held-out
+# frame during training (whole T60 stretches, or every T71 instant incl. guard; old runs lack the
+# field, so they keep the core-only eval).
+# --machine.seed seeds python/numpy/torch (all CUDA devices) before setup (nerfstudio train.py).
+# It does not make training bit-exact: the gsplat/SplatAD and tcnn backward passes accumulate
+# gradients with float atomics, so the same seed gives runs that agree closely and then drift.
+# The removable sources are switched off (src/viking_splatad/splatad/determinism.py, gated by
+# VIKING_DETERMINISTIC=1): the lidar cache's 2-thread RNG race, cudnn.benchmark, and PyTorch's
+# non-deterministic kernels. PYTHONHASHSEED (Python hash order) and CUBLAS_WORKSPACE_CONFIG
+# (deterministic cuBLAS workspaces; the value is torch's documented one) must be set before the
+# interpreter / CUDA start, so they are exported here, for the training step only.
+# --experiment-name and --timestamp make the output path deterministic:
+# $RUN_DIR/train/$SESSION/$TRAIN_METHOD/$RUN_ID/{config.yml,nerfstudio_models/step-*.ckpt}
+# --pipeline.calc-fid-steps 99999999 turns off SplatAD's novel-view FIDs (lane/vertical shift, actor
+# edits). The splatad method config computes them at step 30000, the last step of a 30001-iteration
+# run, whenever that step is also an all-images eval (it is for stock's 2500 and our 600). The
+# actor-edit FID indexes the dynamic actors, and our scenes have none, so it raises IndexError and
+# kills the job (222951, 222952). 99999999 is unavoidably hardcoded: it is SplatAD's own "never"
+# default (ADPipelineConfig.calc_fid_steps), and no training step reaches it, resumed runs included.
+# The flag is a variable-length tuple: tyro reads values until the next flag, so another flag must
+# follow it. Directly before viking-data it swallowed the subcommand name (jobs 222980, 222983).
+# The block body stays unindented: tests locate the command as a line starting "ns-train splatad".
+# A profile's own train fraction must also reach the dataparser as the override: it otherwise
+# resolves the manifest's fraction (T27), and the split would disagree with config.yml (scripts/09).
+TRAIN_FRACTION_OVERRIDE_ARGS=()
+if [ -n "${TRAIN_SPLIT_FRACTION_OVERRIDE:-}" ]; then
+  TRAIN_FRACTION_OVERRIDE_ARGS=(--train-split-fraction-override "$TRAIN_SPLIT_FRACTION_OVERRIDE")
+fi
+# The split method (T71) and render subset (T72) reach the dataparser only when run_variant.py set them.
+TEST_SPLIT_ARGS=()
+if [ -n "${TEST_SPLIT_METHOD:-}" ]; then
+  TEST_SPLIT_ARGS+=(--test-split-method "$TEST_SPLIT_METHOD")
+fi
+if [ -n "${TEST_RENDER_FRACTION:-}" ]; then
+  TEST_SPLIT_ARGS+=(--test-render-fraction "$TEST_RENDER_FRACTION")
+fi
+RADAR_MODEL_ARGS=()
+RADAR_DATAPARSER_ARGS=()
+LIDAR_ONLY_ARGS=()
+if [ "${TRAIN_LIDAR_ONLY:-False}" = True ]; then
+  LIDAR_ONLY_ARGS=(--pipeline.datamanager.train-lidar-only True)
+fi
+# All radar methods belong to the splatad family; only the method suffix changes, while trainer
+# flags and their position before viking-data stay shared.
+TRAIN_METHOD_SUFFIX="${TRAIN_METHOD#splatad}"
+# The registration of every radar method spec ("<method>=<module>:<spec>", comma-joined), defined
+# once. Registering both for any radar method is harmless and keeps ns-render/ns-train alike.
+RADAR_METHOD_REGISTRATION="splatad-radar-init=viking_splatad.splatad.radar_init_method:RADAR_INIT_METHOD_SPEC"
+RADAR_METHOD_REGISTRATION+=",splatad-radar-init-lidar=viking_splatad.splatad.radar_init_lidar_method:RADAR_INIT_LIDAR_METHOD_SPEC"
+# The two capabilities of a method, computed once and reused below: USES_RADAR_SEEDS=1 = it appends
+# radar seed Gaussians (needs the seed opacity); USES_RADAR_LOSS=1 = it adds the radar opacity loss.
+# Stock sets neither; an unknown method is refused here.
+USES_RADAR_SEEDS=0
+USES_RADAR_LOSS=0
+case "$TRAIN_METHOD" in
+  splatad) ;;
+  splatad-radar-init) USES_RADAR_SEEDS=1 ;;
+  splatad-radar-init-lidar) USES_RADAR_SEEDS=1; USES_RADAR_LOSS=1 ;;
+  *)
+    echo "ERROR: unsupported training method: $TRAIN_METHOD" >&2
+    exit 1
+    ;;
+esac
+if [ "$TRAIN_METHOD" = splatad ]; then
+  # Stock: nothing registered, no radar arguments.
+  export NERFSTUDIO_METHOD_CONFIGS=""
+else
+  # Every radar method reads the anchors from RADAR_INPUTS_DIR through the dataparser.
+  if [ -z "${RADAR_INPUTS_DIR:-}" ]; then
+    echo "ERROR: $TRAIN_METHOD requires RADAR_INPUTS_DIR" >&2
+    exit 1
+  fi
+  export NERFSTUDIO_METHOD_CONFIGS="$RADAR_METHOD_REGISTRATION"
+  # These arguments follow the viking-data subcommand, so use parser-local names. A relative
+  # directory is resolved under the session's dataset directory.
+  if [[ "$RADAR_INPUTS_DIR" = /* ]]; then
+    RADAR_DATAPARSER_ARGS+=(--radar-inputs-dir "$RADAR_INPUTS_DIR")
+  else
+    RADAR_DATAPARSER_ARGS+=(--radar-inputs-dir "$DATA_ROOT/$SESSION/$RADAR_INPUTS_DIR")
+  fi
+fi
+if [ "$USES_RADAR_SEEDS" = 1 ]; then
+  # Optional seed-opacity override; unset means the seeds follow stock's init_opacities.
+  if [ -n "${RADAR_SEED_OPACITY:-}" ]; then
+    RADAR_MODEL_ARGS+=(--pipeline.model.radar-seed-opacity "$RADAR_SEED_OPACITY")
+  fi
+fi
+if [ "$USES_RADAR_LOSS" = 1 ]; then
+  # Loss methods carry the radar opacity-loss settings (weight, gate, calibration, diagnostics).
+  RADAR_MODEL_ARGS+=(
+    --pipeline.model.radar-lidar-loss-weight "$RADAR_LIDAR_LOSS_WEIGHT"
+    --pipeline.model.radar-lidar-gate-quantile "$RADAR_LIDAR_GATE_QUANTILE"
+    --pipeline.model.radar-lidar-gate-chunk-size "$RADAR_LIDAR_GATE_CHUNK_SIZE"
+    --pipeline.model.radar-lidar-auto-weight "${RADAR_LIDAR_AUTO_WEIGHT:-False}"
+    --pipeline.model.radar-lidar-diagnostics-path "${RADAR_DIAGNOSTICS_PATH:-$RUN_DIR/radar_diagnostics.jsonl}"
+  )
+fi
+TRAIN_START_SECONDS=$(date +%s)
+echo "train_start_epoch_s: $TRAIN_START_SECONDS" >> "$JOB_INFO"
+export VIKING_DETERMINISTIC=1 PYTHONHASHSEED="$TRAIN_SEED" CUBLAS_WORKSPACE_CONFIG=:4096:8
+ns-train splatad"$TRAIN_METHOD_SUFFIX" \
+  --vis tensorboard \
+  --output-dir "$RUN_DIR/train" \
+  --experiment-name "$SESSION" \
+  --timestamp "$RUN_ID" \
+  --max-num-iterations "$MAX_NUM_ITERATIONS" \
+  --steps-per-save "$STEPS_PER_SAVE" \
+  --pipeline.calc-fid-steps 99999999 \
+  --machine.seed "$TRAIN_SEED" \
+  --steps-per-eval-all-images "$STEPS_PER_EVAL_ALL_IMAGES" \
+  ${LIDAR_ONLY_ARGS[@]+"${LIDAR_ONLY_ARGS[@]}"} \
+  ${RADAR_MODEL_ARGS[@]+"${RADAR_MODEL_ARGS[@]}"} \
+  viking-data --data "$DATA_ROOT" --session-name "$SESSION" \
+  --dataset-start-fraction "$DATASET_START_FRACTION" --dataset-end-fraction "$DATASET_END_FRACTION" \
+  --add-missing-points "$ADD_MISSING_POINTS" \
+  --train-split-fraction "$TRAIN_SPLIT_FRACTION" \
+  ${TRAIN_FRACTION_OVERRIDE_ARGS[@]+"${TRAIN_FRACTION_OVERRIDE_ARGS[@]}"} \
+  --test-block-count "$TEST_BLOCK_COUNT" \
+  --test-block-core-fraction "$TEST_BLOCK_CORE_FRACTION" \
+  ${TEST_SPLIT_ARGS[@]+"${TEST_SPLIT_ARGS[@]}"} \
+  ${RADAR_DATAPARSER_ARGS[@]+"${RADAR_DATAPARSER_ARGS[@]}"} \
+  --eval-whole-test-blocks True
+TRAIN_END_SECONDS=$(date +%s)
+{
+  echo "train_end_epoch_s: $TRAIN_END_SECONDS"
+  echo "train_elapsed_s: $((TRAIN_END_SECONDS - TRAIN_START_SECONDS))"
+} >> "$JOB_INFO"
+
+# ---- (d2) overfitting curves ------------------------------------------------------------------
+# Train-vs-test curves from the TensorBoard log: <run dir>/overfitting/overfitting_curves.{png,csv}.
+# A failure is recorded and the job continues (the renders are worth more than the figure), but
+# end_utc requires the figure (gate before end_utc).
+# Nerfstudio writes under config.method_name, including for registered extensions.
+TRAIN_CONFIG="$RUN_DIR/train/$SESSION/$TRAIN_METHOD/$RUN_ID/config.yml"
+if [ ! -f "$TRAIN_CONFIG" ]; then
+  echo "ERROR: training config not found at $TRAIN_CONFIG" >&2
+  exit 1
+fi
+if python "$CODE_DIR/scripts/11_plot_overfitting_curves.py" \
+    --train-dir "$(dirname "$TRAIN_CONFIG")" --output-dir "$RUN_DIR/overfitting"; then
+  echo "overfitting_plot: written" >> "$JOB_INFO"
+else
+  # $? here is the plot script's exit code.
+  PLOT_EXIT_CODE=$?
+  echo "overfitting_plot: FAILED (exit $PLOT_EXIT_CODE)" >> "$JOB_INFO"
+fi
+
+# ---- (e) render ---------------------------------------------------------------------------
+# The time window and the split (train fraction, test blocks, block cores) are stored in
+# config.yml, so the render covers the same poses and splits as training. With
+# RENDER_POSE_SOURCE=test only the T62 block cores are rendered (guard frames are in no split).
+RENDER_START_SECONDS=$(date +%s)
+echo "render_start_epoch_s: $RENDER_START_SECONDS" >> "$JOB_INFO"
+# `ns-render dataset --downscale-factor` asserts the dataparser config has a downscale_factor
+# field, which viking-data lacks (render.py:929, job 222565). Omitting the flag renders at native
+# resolution, so pass it only when the factor is not 1 (numeric compare, so "1.0" counts as 1).
+RENDER_DOWNSCALE_ARGS=()
+if awk -v factor="$RENDER_DOWNSCALE_FACTOR" 'BEGIN { exit !(factor != 1) }'; then
+  RENDER_DOWNSCALE_ARGS=(--downscale-factor "$RENDER_DOWNSCALE_FACTOR")
+fi
+# ns-render has no option for it, so it loads a copy of config.yml with point painting off (header).
+RENDER_CONFIG="$RUN_DIR/render_config/config.yml"
+python "$CODE_DIR/scripts/12_prepare_rerender.py" write-run-config \
+  --train-config "$TRAIN_CONFIG" --output "$RENDER_CONFIG"
+echo "render_config: $RENDER_CONFIG" >> "$JOB_INFO"
+ns-render dataset \
+  --load-config "$RENDER_CONFIG" \
+  --output-path "$RUN_DIR/renders" \
+  --pose-source "$RENDER_POSE_SOURCE" \
+  --rendered-output-names rgb gt-rgb \
+  --image-format jpeg \
+  ${RENDER_DOWNSCALE_ARGS[@]+"${RENDER_DOWNSCALE_ARGS[@]}"}  # empty-array-safe under set -u (bash < 4.4)
+RENDER_END_SECONDS=$(date +%s)
+{
+  echo "render_end_epoch_s: $RENDER_END_SECONDS"
+  echo "render_elapsed_s: $((RENDER_END_SECONDS - RENDER_START_SECONDS))"
+} >> "$JOB_INFO"
+
+# ---- (e2) render lidar ------------------------------------------------------------------------
+# ns-render's --render-point-clouds fails on SplatAD and only plots PNGs, so lidar goes through
+# SplatAD's own get_lidar_outputs + filter_lidar_pred_and_gt in our script, at every input lidar
+# pose of the same splits: renders/<split>/lidar/<idx>_<ts_ns>.npz + renders/<split>/lidar_metrics.json.
+LIDAR_RENDER_START_SECONDS=$(date +%s)
+echo "lidar_render_start_epoch_s: $LIDAR_RENDER_START_SECONDS" >> "$JOB_INFO"
+python "$CODE_DIR/scripts/08_render_lidar_pointcloud.py" \
+  --load-config "$TRAIN_CONFIG" \
+  --output-path "$RUN_DIR/renders" \
+  --pose-source "$RENDER_POSE_SOURCE" \
+  --dataset-dir "$DATA_ROOT/$SESSION"
+LIDAR_RENDER_END_SECONDS=$(date +%s)
+{
+  echo "lidar_render_end_epoch_s: $LIDAR_RENDER_END_SECONDS"
+  echo "lidar_render_elapsed_s: $((LIDAR_RENDER_END_SECONDS - LIDAR_RENDER_START_SECONDS))"
+} >> "$JOB_INFO"
+
+# ---- (e3) export Gaussians ----------------------------------------------------------------
+# Every Gaussian of the latest checkpoint (the one the renders used), in the map frame, for the
+# P2 occupancy grid (T56): renders/gaussians.npz. CPU only.
+GAUSSIAN_EXPORT_START_SECONDS=$(date +%s)
+echo "gaussian_export_start_epoch_s: $GAUSSIAN_EXPORT_START_SECONDS" >> "$JOB_INFO"
+python "$CODE_DIR/scripts/10_export_gaussians.py" \
+  --train-dir "$(dirname "$TRAIN_CONFIG")" \
+  --output-path "$RUN_DIR/renders/gaussians.npz"
+GAUSSIAN_EXPORT_END_SECONDS=$(date +%s)
+{
+  echo "gaussian_export_end_epoch_s: $GAUSSIAN_EXPORT_END_SECONDS"
+  echo "gaussian_export_elapsed_s: $((GAUSSIAN_EXPORT_END_SECONDS - GAUSSIAN_EXPORT_START_SECONDS))"
+} >> "$JOB_INFO"
+
+# ---- (f) split record, then done ------------------------------------------------------------
+# Only a run that produced its renders is documented: split.json + split_frames.csv are written
+# here, after every render step succeeded, and only if the rendered file names equal the rebuilt
+# split (scripts/09_extract_run_split.py writes nothing otherwise). A mismatch fails the job, so
+# end_utc is written only for a complete, consistent run.
+if python "$CODE_DIR/scripts/09_extract_run_split.py" --run-dir "$RUN_DIR" --dataset-dir "$DATA_ROOT/$SESSION"; then
+  echo "split_render_check: match" >> "$JOB_INFO"
+else
+  # $? here is the script's exit code: 1 = renders or train fractions disagree, 2 = outputs missing.
+  SPLIT_EXIT_CODE=$?
+  echo "split_render_check: FAILED (exit $SPLIT_EXIT_CODE; no split record written; reason in the run log)" >> "$JOB_INFO"
+  exit 1
+fi
+# The figure is part of a complete run: no end_utc without it.
+if ! grep -q '^overfitting_plot: written$' "$JOB_INFO"; then
+  echo "ERROR: overfitting curves missing (see overfitting_plot in $JOB_INFO); run not marked complete" >&2
+  exit 1
+fi
+echo "end_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$JOB_INFO"
+TRAIN_SUMMARY="$((TRAIN_END_SECONDS - TRAIN_START_SECONDS)) s"
+echo "done: run $RUN_ID, train $TRAIN_SUMMARY, render $((RENDER_END_SECONDS - RENDER_START_SECONDS)) s, lidar render $((LIDAR_RENDER_END_SECONDS - LIDAR_RENDER_START_SECONDS)) s"

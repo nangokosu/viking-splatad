@@ -1,28 +1,28 @@
-"""Tests for the overfitting-monitor wiring: the sbatch plot step and the split record's eval stretches."""
+"""Tests for the overfitting-monitor wiring: the run-script plot step and the split record's eval stretches."""
 
 import json
 from pathlib import Path
 
 from tests.unit.test_block_cores import make_core_run
-from tests.unit.test_block_split import SBATCH_PATH
+from tests.unit.test_block_split import RUN_SCRIPT_PATH
 from tests.unit.test_run_split import run_script
 
 PLOT_CALL = "11_plot_overfitting_curves.py"
 
 
-def test_sbatch_plots_after_training_and_gates_end_utc():
+def test_run_script_plots_after_training_and_gates_end_utc():
     """The plot runs between training and rendering, tolerates failure, and gates end_utc."""
-    sbatch_text = SBATCH_PATH.read_text()
+    run_script_text = RUN_SCRIPT_PATH.read_text()
     # Step 1: the plot call sits after the training timing and before ns-render.
-    plot_position = sbatch_text.index(PLOT_CALL)
-    assert sbatch_text.index("train_elapsed_s") < plot_position < sbatch_text.index("\nns-render")
+    plot_position = run_script_text.index(PLOT_CALL)
+    assert run_script_text.index("train_elapsed_s") < plot_position < run_script_text.index("\nns-render")
     # Step 2: both outcomes are recorded in job_info.
-    assert "overfitting_plot: written" in sbatch_text
-    assert "overfitting_plot: FAILED" in sbatch_text
+    assert "overfitting_plot: written" in run_script_text
+    assert "overfitting_plot: FAILED" in run_script_text
     # Step 3: the gate comes after the split check and before end_utc is written.
-    gate_position = sbatch_text.index("grep -q '^overfitting_plot: written$'")
-    assert sbatch_text.index("split_render_check: match") < gate_position
-    assert gate_position < sbatch_text.index('echo "end_utc:')
+    gate_position = run_script_text.index("grep -q '^overfitting_plot: written$'")
+    assert run_script_text.index("split_render_check: match") < gate_position
+    assert gate_position < run_script_text.index('echo "end_utc:')
 
 
 def _record_with_config_field(tmp_path: Path, extra_config_line: str) -> dict:

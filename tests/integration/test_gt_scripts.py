@@ -107,6 +107,7 @@ def test_extract_exceeding_memory_budget_fails_before_allocating(tmp_path):
     assert not (gt_dir / "occupancy.npz").exists()
 
 
+@pytest.mark.real_data
 def test_extract_real_may_labels(tmp_path):
     """Real May file: 467 boxes with the known per-class counts."""
     config = yaml.safe_load(MAY_CONFIG.read_text())

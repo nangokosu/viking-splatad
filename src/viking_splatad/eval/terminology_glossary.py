@@ -74,10 +74,9 @@ def _refs(*pairs: Tuple[str, str]) -> Tuple[WhereRef, ...]:
 
 # Frequently cited sources, named once so the entries stay short.
 CLAUDE = "CLAUDE.md"
-PLAN = "docs/PLAN.md"
-CAVEATS = "docs/research/evaluation_caveats.md"
-EXTENSION_POINTS = "docs/research/splatad_extension_points.md"
-SLURM_YAML = "configs/slurm.yaml"
+RUN_SPLIT = "src/viking_splatad/dataset/run_split.py"
+RADAR_ANCHORS_YAML = "configs/radar/radar_anchors.yaml"
+PROFILES_YAML = "configs/profiles.yaml"
 EVAL_YAML = "configs/eval.yaml"
 TERMINOLOGY_SOURCE = "src/viking_splatad/eval/evaluation_terminology.py"
 DETECTION = "src/viking_splatad/eval/detection.py"
@@ -96,7 +95,7 @@ GLOSSARY: Tuple[GlossaryEntry, ...] = (
     GlossaryEntry(TOPIC_EXPERIMENT, "Scene A",
                   "The region of the Viking Hills data used by every run: it holds tree trunks, with low grass in May "
                   "and high grass in June. Each session covers the consecutive bag chunks pinned in its YAML's `window.chunk_files`, chosen by guess and check.",
-                  None, _refs((CLAUDE, "Current scope"), ("configs/sessions/june_tall_grass.yaml", "Scene A (PLAN.md"))),
+                  None, _refs((CLAUDE, "Current scope"), ("configs/sessions/june_tall_grass.yaml", "Scene A:"))),
     GlossaryEntry(TOPIC_EXPERIMENT, "Session",
                   "One recording campaign of Scene A with its own config: `may_short_grass` (low grass, May) or "
                   "`june_tall_grass` (tall grass, June). The two sessions are never mapped onto each other (no ICP, no "
@@ -109,14 +108,14 @@ GLOSSARY: Tuple[GlossaryEntry, ...] = (
     GlossaryEntry(TOPIC_EXPERIMENT, "Arm (variant)",
                   "One way of training SplatAD, compared on the same session. Three arms: **stock** (method `splatad`, "
                   "no radar), **radar init** (method `splatad-radar-init`) and **radar init + loss** (method "
-                  "`splatad-radar-init-lidar`). Slurm profiles: May `may_scene_a`, `may_scene_a_radar_init`, "
+                  "`splatad-radar-init-lidar`). Profiles (`configs/profiles.yaml`): May `may_scene_a`, `may_scene_a_radar_init`, "
                   "`may_scene_a_radar_init_loss`; June `june_scene_a_cam`, `june_scene_a_radar_init_cam`, "
                   "`june_scene_a_radar_init_loss_cam`.",
-                  None, _refs((CLAUDE, "Current scope"), (SLURM_YAML, "june_scene_a_radar_init_loss_cam"),
-                              (SLURM_YAML, "may_scene_a_radar_init_loss"), ("scripts/21_compare_sessions.py", "METHOD_LABELS"))),
+                  None, _refs((CLAUDE, "Current scope"), (PROFILES_YAML, "june_scene_a_radar_init_loss_cam"),
+                              (PROFILES_YAML, "may_scene_a_radar_init_loss"), ("scripts/21_compare_sessions.py", "METHOD_LABELS"))),
     GlossaryEntry(TOPIC_EXPERIMENT, "Repeat",
-                  "One training run of an arm; each arm of each session is trained several times, each as a separate Slurm "
-                  "job, to measure run-to-run noise. Repeats share one seed and are not paired.",
+                  "One training run of an arm; each arm of each session is trained several times, each as a separate run "
+                  "(`scripts/run_variant.py`), to measure run-to-run noise. Repeats share one seed and are not paired.",
                   None, _refs((CLAUDE, "each trained 5 times"), ("scripts/21_compare_sessions.py", "repeats share one seed"))),
     GlossaryEntry(TOPIC_EXPERIMENT, "Median repeat (drawn run)",
                   "The run drawn in the 3D figures: per arm, the repeat whose value of the configured representative metric "
@@ -125,17 +124,17 @@ GLOSSARY: Tuple[GlossaryEntry, ...] = (
                   None, _refs((EVAL_YAML, "representative_metric"))),
     GlossaryEntry(TOPIC_EXPERIMENT, "Campaign",
                   "The full set of runs the comparison rests on: three arms on each of the two sessions, each trained "
-                  "several times, each a separate Slurm job.",
+                  "several times, each a separate run.",
                   None, _refs((CLAUDE, "make the 30-run repeat campaign"))),
     GlossaryEntry(TOPIC_EXPERIMENT, "Camera (photometric) loss",
                   "The training loss that compares rendered camera images with the recorded ones. Both sessions train with it in "
                   "the campaign (profiles with `train_lidar_only: false`); the lidar-only June profiles are not part of the campaign.",
-                  None, _refs((CLAUDE, "Both sessions train with the camera"), (SLURM_YAML, "train_lidar_only: false"))),
+                  None, _refs((CLAUDE, "Both sessions train with the camera"), (PROFILES_YAML, "train_lidar_only: false"))),
     GlossaryEntry(TOPIC_EXPERIMENT, "Train / test / guard frames",
                   "Every X-th instant of the lidar is held out (shared interleaved split; the camera holds out its frame "
                   "nearest each held-out sweep). Of the held-out instants, an evenly spaced fraction is **test** (rendered and "
                   "scored); the rest is **guard** (never trained on, not rendered). Everything else is **train**.",
-                  None, _refs((PLAN, "Render subset (T72"), (PLAN, "Shared interleaved (T71"))),
+                  None, _refs((RUN_SPLIT, "SHARED_INTERLEAVED_SPLIT_METHOD"), (RUN_SPLIT, "WHOLE_TEST_RENDER_FRACTION"))),
     GlossaryEntry(TOPIC_EXPERIMENT, "Reference split",
                   "The committed record of which frames of a session are test and guard, identified by `timestamp_ns`. A run is "
                   "comparable with the others only when it trains and tests on the same frames, so submission refuses a run whose "
@@ -145,7 +144,7 @@ GLOSSARY: Tuple[GlossaryEntry, ...] = (
     GlossaryEntry(TOPIC_RADAR, "4D radar",
                   "The 4D imaging radar carried by the ground robot, next to a 32-beam lidar and a camera. Its detections have a "
                   "range, azimuth and elevation resolution, which give each anchor its covariance. It is not a SplatAD sensor.",
-                  None, _refs(("docs/proposal/proposal.md", "4D imaging radar"), (PLAN, "R_ray"))),
+                  None, _refs((RADAR_ANCHORS_YAML, "azimuth_cell_degrees"), (RADAR_ANCHORS_YAML, "range_cell_m"))),
     GlossaryEntry(TOPIC_RADAR, "Radar anchors / seeds",
                   "Points built offline in the map frame from the radar detections (static, persistent, no ground-truth input), "
                   "each with a covariance from the radar resolution. In the init arms each is appended to the model as one seed "
@@ -160,12 +159,11 @@ GLOSSARY: Tuple[GlossaryEntry, ...] = (
                   "ellipsoid are pushed towards opaque. It uses no class label, and it never says a place is empty. Its weight is set "
                   "at step 0 so that it equals the stock opacity regulariser.",
                   "L = lambda * mean over supported Gaussians of -log sigmoid(o) = softplus(-o)",
-                  _refs((RADAR_LOSS, "T43"), (RADAR_LOSS, "T42"), (RADAR_LOSS, "calibrate_opacity_weight"),
-                        (PLAN, "Opacity loss (main term)"))),
+                  _refs((RADAR_LOSS, "T43"), (RADAR_LOSS, "T42"), (RADAR_LOSS, "calibrate_opacity_weight"))),
     GlossaryEntry(TOPIC_RADAR, "Radar is never rendered",
                   "Radar is not a SplatAD sensor (`radars=()` stays empty, since SplatAD asserts there are none). It enters only as the "
                   "`radar_seeds` metadata of the train split, as extra Gaussians at init and as the anchors of the opacity loss.",
-                  None, _refs((CLAUDE, "Radar is never a SplatAD"), (EXTENSION_POINTS, "Radar cannot be a sensor"),
+                  None, _refs((CLAUDE, "Radar is never a SplatAD"),
                               ("src/viking_splatad/splatad/viking_dataparser.py", 'metadata["radar_seeds"]'))),
     # ---- Model ----
     GlossaryEntry(TOPIC_MODEL, "SplatAD",
@@ -176,11 +174,11 @@ GLOSSARY: Tuple[GlossaryEntry, ...] = (
                   "One blob of the model: a mean mu (position), a covariance Sigma (shape, stored as log-scales and a rotation) and an "
                   "opacity. A trained model holds many of them.",
                   "Sigma = R(q) diag(exp(s))^2 R(q)^T",
-                  _refs((PLAN, "Convert:"), ("src/viking_splatad/splatad/radar_init_model.py", "covariance_to_log_scales_and_quaternions"))),
+                  _refs(("src/viking_splatad/splatad/radar_init_model.py", "covariance_to_log_scales_and_quaternions"))),
     GlossaryEntry(TOPIC_MODEL, "Learned opacity o and sigma(o)",
                   "The model stores an opacity logit o per Gaussian; the activated opacity sigma(o) lies in (0, 1) (0 see-through, 1 solid).",
                   "sigma(o) = 1 / (1 + exp(-o))",
-                  _refs((PLAN, "o = sigmoid(opacities)"))),
+                  _refs(("src/viking_splatad/eval/gaussian_occupancy.py", "stable_sigmoid"))),
     GlossaryEntry(TOPIC_MODEL, "Alpha-blending",
                   "How SplatAD combines the Gaussians along a ray (front to back): each Gaussian's alpha is weighted by the light "
                   "still left in front of it.",
@@ -204,7 +202,7 @@ GLOSSARY: Tuple[GlossaryEntry, ...] = (
     GlossaryEntry(TOPIC_MODEL, "Rendered lidar",
                   "The lidar sweep SplatAD renders at a held-out pose: for each recorded beam direction a depth and an accumulation; a "
                   "ray becomes a point at its rendered depth.",
-                  None, _refs((RENDERED_POINTCLOUD, "RenderedSweep"), (EXTENSION_POINTS, "Rendered lidar"))),
+                  None, _refs((RENDERED_POINTCLOUD, "RenderedSweep"))),
     # ---- Ground truth and grid ----
     GlossaryEntry(TOPIC_GROUND_TRUTH, "Cuboid (GT box)",
                   "A hand-labelled box in the map frame (centre, full sizes along its own axes, rotation, class). Boxes are used only "
@@ -261,7 +259,7 @@ GLOSSARY: Tuple[GlossaryEntry, ...] = (
                   "that all Gaussians touching the cell would collect, combined as 1 - prod(1 - alpha). T57 samples each Gaussian's alpha at the cell centre within 3 sigma; "
                   "T81, the binding estimator, adds the Gaussian's peak opacity to the cell that holds its mean.",
                   "occupancy = 1 - prod_k(1 - alpha_k); alpha_k(x) = sigma(o_k) exp(-0.5 (x - mu_k)^T Sigma_k^-1 (x - mu_k))",
-                  _refs((VOXEL_OCCUPANCY, "T57"), (VOXEL_OCCUPANCY, "T81"), (PLAN, "T81, peak alpha in the voxel"))),
+                  _refs((VOXEL_OCCUPANCY, "T57"), (VOXEL_OCCUPANCY, "T81"))),
     GlossaryEntry(TOPIC_OCCUPANCY, "Peak-alpha rule",
                   "SplatAD's Gaussians are thin discs far smaller than a cell, so almost none reach a cell centre. The Gaussian therefore "
                   "adds its peak sigma(o) to the cell holding its mean, and its centre-sampled tail to every other cell within 3 sigma.",
@@ -272,20 +270,20 @@ GLOSSARY: Tuple[GlossaryEntry, ...] = (
                   "applies it with each Gaussian at its peak in its own cell, which counts for more than one ray through the cell would "
                   "collect from it (a more generous call than SplatAD's stop rule, the same for every arm), not the fraction of the cell that is filled.",
                   "1 - prod_k(1 - alpha_k(x))",
-                  _refs((CAVEATS, "Blocking probability"), (TERMINOLOGY_SOURCE, "more than one ray through the cell would collect"))),
+                  _refs((TERMINOLOGY_SOURCE, "more than one ray through the cell would collect"))),
     GlossaryEntry(TOPIC_OCCUPANCY, "Cut-off t and filled cell O_t",
                   "A cell with occupancy at or above the cut-off t counts as filled; O_t is the set of filled cells.",
                   "O_t = {cells with occupancy >= t}",
-                  _refs((P2_CELLS, "p2_cell_outcomes"), (PLAN, "Thresholds:"))),
+                  _refs((P2_CELLS, "p2_cell_outcomes"), (EVAL_YAML, "p2_thresholds"))),
     GlossaryEntry(TOPIC_OCCUPANCY, "P2 binding cut-off and strictness check",
                   "P2 scored at the cut-offs of `eval.p2_thresholds`: the first value (binding) decides; the second (strictness check) only checks that a "
                   "result survives a stricter cut-off. It can weaken a result but never replace the first. The values are in the value table.",
-                  None, _refs((PLAN, "Thresholds:"), (EVAL_YAML, "p2_thresholds"), ("src/viking_splatad/eval/occupancy_settings.py", "binding_threshold"))),
+                  None, _refs((EVAL_YAML, "p2_thresholds"), ("src/viking_splatad/eval/occupancy_settings.py", "binding_threshold"))),
     # ---- Lidar view ----
     GlossaryEntry(TOPIC_LIDAR_VIEW, "P1 (rendered lidar)",
                   "The test that asks what a lidar at the held-out poses would see: a cell is hit when at least one ungated rendered point of "
                   "any test sweep falls in it.",
-                  None, _refs((P2_CELLS, "p1_hit_cells"), (PLAN, "P1, rendered lidar point cloud"))),
+                  None, _refs((P2_CELLS, "p1_hit_cells"))),
     GlossaryEntry(TOPIC_LIDAR_VIEW, "P1cuboid detection rate (T45)",
                   "Per class, the share of scored boxes that hold at least n_min points of the rendered cloud.",
                   "rate(n) = |{b : count_b >= n}| / B",
@@ -298,11 +296,11 @@ GLOSSARY: Tuple[GlossaryEntry, ...] = (
                   "Gated keeps the rays SplatAD itself would keep (ray-drop probability at most 0.5); ungated (binding) keeps every valid ray "
                   "whose accumulation reaches the render threshold. The gate can remove radar-recovered trunks, so gated numbers are only "
                   "reported beside the ungated ones.",
-                  None, _refs((RENDERED_POINTCLOUD, "**ungated** (PLAN"), (PLAN, "ungated extraction (binding)"))),
+                  None, _refs((RENDERED_POINTCLOUD, "**ungated** (P1, binding)"))),
     GlossaryEntry(TOPIC_LIDAR_VIEW, "Render metrics (chamfer distance, median chamfer, depth median L2, depth mean relative L2)",
                   "Lidar render error scores of SplatAD's own evaluation on the test sweeps. They are report only and never decide a "
                   "comparison. Their exact formulas are those of the SplatAD evaluation code.",
-                  None, _refs((RUN_QUALITY, "REPORTED_LIDAR_METRICS"), (EXTENSION_POINTS, "chamfer_distance"))),
+                  None, _refs((RUN_QUALITY, "REPORTED_LIDAR_METRICS"))),
     # ---- Outcomes and metrics ----
     GlossaryEntry(TOPIC_OUTCOMES, "Hit, false alarm, missed, context",
                   "Cell sets behind the ratios: **context** is every scored cell; **hit** is a filled cell on an obstacle; "
@@ -371,7 +369,7 @@ GLOSSARY: Tuple[GlossaryEntry, ...] = (
                   "Image-quality scores of SplatAD's built-in evaluation of the rendered camera images, read from the training-time eval on "
                   "the test and guard frames. They are a guard only (the radar claim is judged on occupancy), because below the grass the "
                   "ground-truth pixels are grass.",
-                  None, _refs((RUN_QUALITY, "IMAGE_METRIC_NAMES"), (EXTENSION_POINTS, "psnr"), (PLAN, "image metrics cannot show the radar gain"))),
+                  None, _refs((RUN_QUALITY, "IMAGE_METRIC_NAMES"))),
     # ---- Bookkeeping ----
     GlossaryEntry(TOPIC_BOOKKEEPING, "Transform id T<n>",
                   "The number under which a conversion, calibration or metric function is registered with `@transform`; each has a unit test "

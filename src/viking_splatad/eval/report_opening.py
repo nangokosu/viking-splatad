@@ -187,11 +187,11 @@ def whole_scene_row_key(class_name: str, threshold_text: str, metric_name: str) 
 
 
 def arm_display_name(summary: Mapping, profile: str) -> str:
-    """Table label of an arm: its plain label (as in the definitions) with its Slurm profile.
+    """Table label of an arm: its plain label (as in the definitions) with its run profile.
 
     Args:
         summary: scripts/20 summary (``arms[profile]["train_method"]``).
-        profile: Arm key of the summary (the Slurm profile).
+        profile: Arm key of the summary (the run profile).
 
     Returns:
         E.g. "stock (`june_scene_a_cam`)"; an unknown method falls back to the method name.

@@ -1,6 +1,6 @@
 """Semantic occupancy of map-frame points against GT cuboids (T45, T46), numpy only.
 
-PLAN §5 P1 metrics, per scored class (trunk, young tree, rock):
+P1 metrics, per scored class (trunk, young tree, rock):
 
 * **T45 detection rate:** fraction of the class's scored cuboids holding at least ``n_min``
   points, plus the whole curve over n.
