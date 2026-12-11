@@ -161,47 +161,82 @@ def test_normalise_intensity_dtype_max_and_negative_clip():
 
 
 @pytest.mark.covers("T19")
-def test_assign_channels_by_ring_matches_mapping_keys():
-    """Points on known rings get channel == ring key; unknown ring raises."""
-    mapping = {channel: -10.0 + 2.5 * channel for channel in range(8)}
-    rings = np.array([0, 3, 7, 3, 1])
-    channels = assign_channels(mapping, ring=rings)
-    np.testing.assert_array_equal(channels, rings)
+def test_assign_channels_keys_differ_from_positions_and_ring_has_priority():
+    """Channel keys are returned (not list positions), for unsorted keys, and a ring beats elevation."""
+    # Keys are neither 0..n-1 nor sorted by elevation; position 0 holds key 10, not key 0.
+    mapping = {10: -5.0, 3: 4.0, 7: 0.0, 42: 9.0}
+    elevations = np.array([8.6, -4.8, 0.3, 3.1, 9.0])
+    # Nearest beams by hand: 9.0 -> key 42 (|8.6-9|=0.4), -5 -> key 10, 0 -> key 7, 4 -> key 3, 9 -> key 42.
+    channels = assign_channels(mapping, elevation_deg=elevations)
+    np.testing.assert_array_equal(channels, [42, 10, 7, 3, 42])
+    assert channels.dtype == np.int64
+    # A ring is a channel KEY: key 42 is valid even though only 4 entries exist; 0 is not a key.
+    np.testing.assert_array_equal(assign_channels(mapping, ring=np.array([42, 10, 3])), [42, 10, 3])
     with pytest.raises(ValueError):
-        assign_channels(mapping, ring=np.array([0, 99]))
-
-
-@pytest.mark.covers("T19")
-def test_assign_channels_by_nearest_elevation():
-    """Without ring: nearest-elevation key, with noise below half the beam spacing."""
-    mapping = {channel: -10.0 + 2.5 * channel for channel in range(8)}
-    true_channels = np.array([0, 5, 7, 2, 2, 4])
-    beam_spacing = 2.5
-    noise = np.array([0.3, -0.4, 0.1, 0.0, -0.3, 0.2])  # all < spacing/2
-    assert np.all(np.abs(noise) < beam_spacing / 2)
-    elevation_deg = np.array([mapping[int(key)] for key in true_channels]) + noise
-    channels = assign_channels(mapping, elevation_deg=elevation_deg)
-    np.testing.assert_array_equal(channels, true_channels)
-
-
-def test_assemble_scan_array_filters_and_layout():
-    """Stack to float32 [n,6]; drop non-finite, zero-range and ego-box points."""
-    xyz = np.array([
-        [5.0, 0.0, 0.0],      # kept
-        [0.1, 0.1, 0.1],      # inside ego box -> removed
-        [0.1, 0.1, 2.0],      # |z| >= dz -> kept (OR rule)
-        [np.nan, 1.0, 1.0],   # non-finite -> removed
-        [0.0, 0.0, 0.0],      # zero range -> removed
-        [0.0, 7.0, 0.0],      # kept via |y|>=dy
-    ])
-    intensity = np.array([0.1, 0.2, 0.3, 0.4, 0.5, 0.6])
-    relative_time = np.array([-0.05, -0.02, 0.0, 0.01, 0.02, 0.05])
-    channel = np.array([0, 1, 2, 3, 4, 5])
-    min_lidar_dist = (1.0, 1.0, 1.0)
-    scan = assemble_scan_array(xyz, intensity, relative_time, channel, min_lidar_dist)
-    assert scan.dtype == np.float32 and scan.shape == (3, 6)
-    np.testing.assert_allclose(
-        scan,
-        [[5.0, 0.0, 0.0, 0.1, -0.05, 0], [0.1, 0.1, 2.0, 0.3, 0.0, 2], [0.0, 7.0, 0.0, 0.6, 0.05, 5]],
-        atol=1e-6,
+        assign_channels(mapping, ring=np.array([0]))
+    # Ring priority: contradictory elevations (all nearest to key 42) must be ignored when rings are given.
+    rings = np.array([10, 3, 7])
+    np.testing.assert_array_equal(
+        assign_channels(mapping, ring=rings, elevation_deg=np.array([9.0, 9.0, 9.0])), rings
     )
+    # Dense mapping keyed 0..7: repeated and unsorted rings map to themselves; ring 99 is not a key.
+    dense_mapping = {channel: -10.0 + 2.5 * channel for channel in range(8)}
+    dense_rings = np.array([0, 3, 7, 3, 1])
+    np.testing.assert_array_equal(assign_channels(dense_mapping, ring=dense_rings), dense_rings)
+    with pytest.raises(ValueError):
+        assign_channels(dense_mapping, ring=np.array([0, 99]))
+    # Neither input -> error.
+    with pytest.raises(ValueError):
+        assign_channels(mapping)
+
+
+@pytest.mark.covers("T14")
+def test_normalise_intensity_default_percentile_is_99_and_ignores_nonfinite():
+    """Default scale is the 99th percentile of the FINITE values; NaN/inf are not counted or clipped."""
+    finite_values = np.arange(1.0, 101.0)  # 1..100, 99th percentile (linear interpolation) = 99.01
+    scan_a = np.concatenate([finite_values[:50], [np.nan, np.inf, -np.inf]])
+    scan_b = finite_values[50:]
+    result = normalise_intensity([scan_a, scan_b])  # no percentile argument: the default
+    assert result.scale == pytest.approx(99.01)
+    assert result.total_count == 100  # non-finite excluded from the denominator
+    assert result.clipped_count == 1  # only the finite 100 exceeds 99.01 (inf / -inf are not counted)
+    assert result.clipped_fraction == pytest.approx(0.01)
+    # Finite entries are scaled by that scale; the output keeps scan structure and float32 dtype.
+    np.testing.assert_allclose(result.normalised_scans[0][:50], finite_values[:50] / 99.01, atol=1e-6)
+    assert result.normalised_scans[1].dtype == np.float32 and len(result.normalised_scans) == 2
+    # An explicit percentile changes the scale accordingly (50th percentile of 1..100 is 50.5).
+    assert normalise_intensity([finite_values], percentile=50.0).scale == pytest.approx(50.5)
+    # An explicit dtype_max wins over any percentile.
+    assert normalise_intensity([finite_values], percentile=50.0, dtype_max=200.0).scale == 200.0
+    # All-zero intensities give scale 0: refused.
+    with pytest.raises(ValueError):
+        normalise_intensity([np.zeros(5)])
+
+
+def test_assemble_scan_array_asymmetric_box_zero_range_and_row_alignment():
+    """Ego box (dx,dy,dz) is applied per axis in x,y,z order on |p|; every output column stays row-aligned."""
+    box = (0.5, 2.0, 3.0)
+    xyz = np.array([
+        [1.0, 0.1, 0.1],    # outside on x only -> keep
+        [0.1, 1.0, 0.1],    # inside on all (y 1.0 < 2.0) -> drop (a box with swapped axes would keep it)
+        [0.1, 2.5, 0.1],    # outside on y -> keep
+        [0.1, 0.1, 2.9],    # z 2.9 < 3.0 -> drop
+        [0.1, 0.1, 3.0],    # exactly on dz -> keep (>=)
+        [-1.0, 0.0, 0.1],   # negative x, abs -> keep
+        [0.1, -2.0, 0.1],   # negative y exactly on dy -> keep
+        [0.0, 0.0, 0.0],    # zero range -> drop
+        [4.0, 4.0, 4.0],    # NaN intensity -> drop
+        [5.0, 5.0, 5.0],    # NaN time -> drop
+        [np.nan, 1.0, 1.0], # non-finite xyz -> drop
+    ])
+    intensity = np.array([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, np.nan, 0.9, 0.95])
+    relative_time = np.array([-0.04, -0.03, -0.02, -0.01, 0.0, 0.01, 0.02, 0.03, 0.04, np.nan, 0.05])
+    channel = np.arange(len(xyz)) + 100
+    scan = assemble_scan_array(xyz, intensity, relative_time, channel, box)
+    kept_rows = [0, 2, 4, 5, 6]
+    expected = np.column_stack([xyz[kept_rows], intensity[kept_rows], relative_time[kept_rows], channel[kept_rows]])
+    assert scan.dtype == np.float32
+    np.testing.assert_allclose(scan, expected.astype(np.float32), atol=1e-7)
+    # A zero box disables the ego test but zero-range points are still removed.
+    open_box = assemble_scan_array(xyz[:8], intensity[:8], relative_time[:8], channel[:8], (0.0, 0.0, 0.0))
+    assert open_box.shape[0] == 7 and not np.any(np.all(open_box[:, :3] == 0.0, axis=1))

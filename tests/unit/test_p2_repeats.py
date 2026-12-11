@@ -9,6 +9,7 @@ from viking_splatad.eval.p2_repeats import (
     compare_arms,
     describe_arm,
     describe_values,
+    flatten_quality_metrics,
     flatten_run_metrics,
 )
 
@@ -101,6 +102,8 @@ def schema2_baseline_keys(report):
     return flat
 
 
+@pytest.mark.covers("T94")
+@pytest.mark.covers("T95")
 def test_flatten_run_metrics_keys_and_values():
     """A one-class schema-3 report flattens to exactly P1/P2@t P/R/IoU keys (pooled, mean, n_defined) and detection rates."""
     report = {"classes": {"tree_trunk": {
@@ -120,6 +123,8 @@ def test_flatten_run_metrics_keys_and_values():
     assert flat["tree_trunk/P1/recall/pooled"] == 0.4
     assert flat["tree_trunk/P2@0.8/iou/mean"] == 0.25
     assert flat["tree_trunk/P2@0.8/precision/pooled"] is None
+    # No hidden-cell or stratum keys survive.
+    assert not any("_H" in key or "hidden" in key for key in flat)
 
 
 def test_flatten_run_metrics_keys_match_the_schema2_baseline_keys():
@@ -146,3 +151,29 @@ def test_single_repeat_arms_are_never_read_as_separated():
     pair = describe_arm([{"metric": 0.1}, {"metric": 0.2}])
     assert compare_arms(single, pair)["metric"]["separated"] is None
     assert compare_arms(single, pair)["metric"]["gap"] == pytest.approx(0.9 - 0.15)
+
+
+def test_flatten_quality_metrics_keys():
+    """Image metrics keep psnr/ssim/lpips only (no step); lidar metrics keep their names."""
+    quality = {"image": {"psnr": 20.0, "ssim": 0.5, "lpips": 0.4, "step": 30000},
+               "lidar_render": {"chamfer_distance": 1.0, "median_chamfer_distance": 0.5,
+                                "depth_median_l2": 0.2, "depth_mean_rel_l2": 0.1}}
+    flat = flatten_quality_metrics(quality)
+    assert flat["quality/image/psnr"] == 20.0 and "quality/image/step" not in flat
+    assert flat["quality/lidar_render/depth_mean_rel_l2"] == 0.1 and len(flat) == 7
+
+
+def test_describe_and_compare_handle_metrics_undefined_in_some_runs():
+    """A metric None in one repeat is described from the defined ones; None in every repeat gives no gap."""
+    description = describe_values([0.5, None, 0.7])
+    assert description["n"] == 2 and description["undefined"] == 1 and description["mean"] == pytest.approx(0.6)
+    first = describe_arm([{"metric": 0.5, "all_none": None}, {"metric": None, "all_none": None},
+                          {"metric": 0.7, "all_none": None}])
+    second = describe_arm([{"metric": 0.1, "all_none": 0.2}, {"metric": 0.2, "all_none": 0.3}])
+    comparison = compare_arms(first, second)
+    assert comparison["metric"]["gap"] == pytest.approx(0.6 - 0.15)
+    assert comparison["metric"]["separated"] is True
+    assert comparison["all_none"]["gap"] is None and comparison["all_none"]["separated"] is None
+    assert comparison["all_none"]["first_range"] is None
+    # One defined repeat in an arm: no spread, so no separation claim.
+    assert compare_arms(describe_arm([{"metric": 0.9}, {"metric": None}]), second)["metric"]["separated"] is None

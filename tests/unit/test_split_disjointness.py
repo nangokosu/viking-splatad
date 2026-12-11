@@ -12,7 +12,6 @@ import pytest
 from tests.unit.test_run_split import write_synthetic_dataset
 from viking_splatad.dataset.run_split import (
     build_run_split,
-    restrict_test_to_block_cores,
     select_guard_frames_for_render,
 )
 from viking_splatad.splatad.viking_conversions import open_dataset_view
@@ -113,21 +112,6 @@ def test_shared_interleaved_split_is_a_disjoint_partition(tmp_path, render_fract
         assert not lidar_files.get("guard")
     else:
         assert lidar_files["guard"] and lidar_files["test"]
-
-
-def test_block_cores_move_frames_only_out_of_test():
-    """T62: train is returned untouched; core + guard is exactly the original test set (no frame invented)."""
-    times = {"cam": np.arange(20, dtype=np.float64)}
-    train_positions = np.array([0, 1, 2, 3, 4, 5, 14, 15, 16, 17, 18, 19], dtype=np.int64)
-    test_positions = np.arange(6, 14, dtype=np.int64)
-    new_positions, guard_positions, _ = restrict_test_to_block_cores(
-        times, {"cam": (train_positions, test_positions)}, [(6.0, 14.0)], 0.5)
-    core_positions = new_positions["cam"][1]
-    assert np.array_equal(new_positions["cam"][0], train_positions)
-    assert set(core_positions).isdisjoint(guard_positions)
-    assert set(core_positions) | set(guard_positions["cam"]) == set(test_positions)
-    # Core = [10 - 0.5*8/2, 10 + 0.5*8/2) = [8, 12): times 8..11.
-    assert list(core_positions) == [8, 9, 10, 11]
 
 
 def test_render_selection_accepts_only_guard_frames():

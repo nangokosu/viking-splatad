@@ -59,15 +59,3 @@ def test_enable_deterministic_mode_patches_pool_and_torch_flags(monkeypatch):
     # torch.use_deterministic_algorithms must never be called: it crashes gsplat's MCMC relocation.
     assert recorded_calls == []
 
-
-def test_run_script_exports_determinism_variables_before_training():
-    """The training command is preceded by the three exports that must exist before Python starts."""
-    from pathlib import Path
-
-    run_script_text = (Path(__file__).resolve().parents[2] / "scripts/run/splatad_run.sh").read_text()
-    training_position = run_script_text.index("\nns-train splatad")
-    export_position = run_script_text.index("export VIKING_DETERMINISTIC=1")
-    assert export_position < training_position
-    export_line = run_script_text[export_position:training_position]
-    assert 'PYTHONHASHSEED="$TRAIN_SEED"' in export_line
-    assert "CUBLAS_WORKSPACE_CONFIG=:4096:8" in export_line

@@ -1,8 +1,6 @@
 """Tests of viking_splatad.eval.gaussian_occupancy (T56) and its export script, synthetic known answers."""
 
-import importlib.util
 import math
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -16,13 +14,10 @@ from viking_splatad.eval.gaussian_occupancy import (
     checkpoint_gaussians_to_map_frame,
     gauss_params_from_state_dict,
     latest_checkpoint_path,
+    save_gaussian_factors,
     save_gaussians_npz,
     stable_sigmoid,
 )
-
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-RUN_SCRIPT_PATH = PROJECT_ROOT / "scripts" / "run" / "splatad_run.sh"
-RENDER_LIDAR_SCRIPT_PATH = PROJECT_ROOT / "scripts" / "08_render_lidar_pointcloud.py"
 
 
 def rotation_about_z(angle_radians: float) -> np.ndarray:
@@ -110,46 +105,38 @@ def test_rotated_gaussian_reaches_the_map_frame_with_exact_covariance_and_opacit
     np.testing.assert_allclose(gaussians.opacities, [0.75], atol=1e-12)
 
 
-@pytest.mark.covers("T56")
-def test_identity_rotation_gives_diagonal_squared_std():
-    """Quaternion (5, 0, 0, 0) normalises to identity, so Σ = diag(std²) = diag(0.25, 1, 16)."""
-    gaussians = checkpoint_gaussians_to_map_frame(**one_static_gaussian(
-        log_scales=np.log(np.array([[0.5, 1.0, 4.0]])),
-        quaternions_wxyz=np.array([[5.0, 0.0, 0.0, 0.0]]),
-    ))
-    np.testing.assert_allclose(gaussians.covariances[0], np.diag([0.25, 1.0, 16.0]), atol=1e-12)
+def quaternion_about_x(angle_radians: float) -> np.ndarray:
+    """Unit quaternion (w, x, y, z) of a rotation about +x."""
+    half_angle = angle_radians / 2.0
+    return np.array([[math.cos(half_angle), math.sin(half_angle), 0.0, 0.0]])
 
 
 @pytest.mark.covers("T56")
-def test_rotation_about_x_mixes_y_and_z_variances():
-    """Yaw-free 90° roll about x maps local y → z and z → −y, so std (1, 2, 3) gives Σ = diag(1, 9, 4)."""
-    half_angle = math.radians(90.0) / 2.0
-    gaussians = checkpoint_gaussians_to_map_frame(**one_static_gaussian(
-        log_scales=np.log(np.array([[1.0, 2.0, 3.0]])),
-        quaternions_wxyz=np.array([[math.cos(half_angle), math.sin(half_angle), 0.0, 0.0]]),
-    ))
-    np.testing.assert_allclose(gaussians.covariances[0], np.diag([1.0, 9.0, 4.0]), atol=1e-12)
-
-
-@pytest.mark.covers("T56")
-def test_roll_gaussian_under_a_yawed_shifted_w2m():
-    """Roll 90° about x gives Σ_dp = diag(1, 9, 4); w2m yaw 90°, so A^T = yaw −90° sends dataparser
-    x → map −y and y → map x, swapping the first two variances: Σ_map = diag(9, 1, 4).
-    The mean is again built as A·m + t from a known map mean m.
-    """
-    map_mean = np.array([-2.0, 3.0, 0.75])
-    w2m_yaw = math.radians(90.0)
-    w2m_translation = np.array([1.5, -2.5, 4.0])
-    dataparser_mean = rotation_about_z(w2m_yaw) @ map_mean + w2m_translation
-    half_angle = math.radians(90.0) / 2.0
+@pytest.mark.parametrize(
+    "axis_std, quaternion, w2m_yaw_degrees, w2m_translation, map_mean, expected_variances",
+    [
+        # Quaternion (5, 0, 0, 0) normalises to identity, so Σ = diag(std²).
+        ([0.5, 1.0, 4.0], np.array([[5.0, 0.0, 0.0, 0.0]]), 0.0, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.25, 1.0, 16.0]),
+        # 90° roll about x maps local y -> z and z -> -y, so std (1, 2, 3) gives diag(1, 9, 4).
+        ([1.0, 2.0, 3.0], quaternion_about_x(math.pi / 2), 0.0, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [1.0, 9.0, 4.0]),
+        # Same roll, w2m yaw 90°: A^T sends dataparser x -> map -y and y -> map x, swapping the first two variances.
+        ([1.0, 2.0, 3.0], quaternion_about_x(math.pi / 2), 90.0, [1.5, -2.5, 4.0], [-2.0, 3.0, 0.75], [9.0, 1.0, 4.0]),
+    ],
+    ids=["identity", "roll_about_x", "roll_under_yawed_shifted_w2m"],
+)
+def test_covariance_is_rotated_into_the_map_frame(axis_std, quaternion, w2m_yaw_degrees, w2m_translation, map_mean,
+                                                  expected_variances):
+    """Σ_map = A^T R diag(std²) R^T A; the dataparser mean is built as A·m + t from a known map mean m."""
+    w2m_yaw = math.radians(w2m_yaw_degrees)
+    dataparser_mean = rotation_about_z(w2m_yaw) @ np.array(map_mean) + np.array(w2m_translation)
     gaussians = checkpoint_gaussians_to_map_frame(**one_static_gaussian(
         means=dataparser_mean[None, :],
-        log_scales=np.log(np.array([[1.0, 2.0, 3.0]])),
-        quaternions_wxyz=np.array([[math.cos(half_angle), math.sin(half_angle), 0.0, 0.0]]),
-        dataparser_transform=world_to_mean_transform(w2m_yaw, w2m_translation),
+        log_scales=np.log(np.array([axis_std])),
+        quaternions_wxyz=quaternion,
+        dataparser_transform=world_to_mean_transform(w2m_yaw, np.array(w2m_translation)),
     ))
     np.testing.assert_allclose(gaussians.means[0], map_mean, atol=1e-12)
-    np.testing.assert_allclose(gaussians.covariances[0], np.diag([9.0, 1.0, 4.0]), atol=1e-12)
+    np.testing.assert_allclose(gaussians.covariances[0], np.diag(expected_variances), atol=1e-12)
 
 
 @pytest.mark.covers("T56")
@@ -252,21 +239,18 @@ def test_saved_npz_has_exactly_the_documented_keys(tmp_path):
         np.testing.assert_allclose(saved["dataparser_transform"], w2m, atol=0.0)
 
 
-def test_run_script_exports_gaussians_after_the_lidar_render_and_before_the_split_record():
-    """The export runs once, after 08 (same checkpoint), before 09 so a failed export leaves no split.json."""
-    run_script_text = RUN_SCRIPT_PATH.read_text()
-    export_call = "scripts/10_export_gaussians.py"
-    assert run_script_text.count(export_call) == 1
-    export_position = run_script_text.index(export_call)
-    assert run_script_text.index("08_render_lidar_pointcloud.py") < export_position
-    assert export_position < run_script_text.index("09_extract_run_split.py")
-    assert '--output-path "$RUN_DIR/renders/gaussians.npz"' in run_script_text
-
-
-def test_lidar_render_saves_accumulation():
-    """08's npz key list carries the per-ray accumulation the ungated rule needs."""
-    module_spec = importlib.util.spec_from_file_location("render_lidar_pointcloud", RENDER_LIDAR_SCRIPT_PATH)
-    render_module = importlib.util.module_from_spec(module_spec)
-    module_spec.loader.exec_module(render_module)
-    assert "pred_accumulation" in render_module.LIDAR_NPZ_KEYS
-    assert 'outputs["accumulation"]' in RENDER_LIDAR_SCRIPT_PATH.read_text()
+@pytest.mark.covers("T56")
+def test_checkpoint_factors_preserve_axes_scales_and_do_not_change_legacy_archive(tmp_path):
+    """Known z quarter-turn and exponential scales survive the separate float64 factor archive."""
+    quaternion = np.array([[1 / np.sqrt(2), 0., 0., 1 / np.sqrt(2)]])
+    scales = np.array([[2., 1., 0.5]])
+    decoded = checkpoint_gaussians_to_map_frame(np.zeros((1, 3)), np.log(scales), quaternion,
+        np.zeros((1, 1)), np.zeros((1, 1)), 0, np.eye(4), 1.)
+    path = tmp_path / "factors.npz"
+    save_gaussian_factors(path, decoded, 20)
+    with np.load(path, allow_pickle=False) as archive:
+        np.testing.assert_allclose(archive["axis_std"], scales)
+        np.testing.assert_allclose(archive["principal_axes"][0] @ np.array([1., 0., 0.]), [0., 1., 0.], atol=np.finfo(float).eps * 2)
+        assert archive["principal_axes"].dtype == np.float64
+        assert int(archive["checkpoint_step"]) == 20
+        assert "covariances" not in archive.files

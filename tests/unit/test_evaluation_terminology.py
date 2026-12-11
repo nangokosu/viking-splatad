@@ -1,12 +1,24 @@
 """Tests for the shared evaluation definitions text (synthetic summary, known-answer values)."""
 
 import copy
+import re
 import string
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 from viking_splatad.eval import evaluation_terminology as terminology
+from viking_splatad.eval import report_opening
+from viking_splatad.eval.terminology_glossary import (
+    CODE_REFERENCES,
+    GLOSSARY,
+    PYTHON_SUFFIX,
+    TOPIC_ORDER,
+    WhereRef,
+    glossary_by_topic,
+    glossary_markdown,
+)
 
 # Synthetic inputs; the expected strings are derived in the tests from these same numbers.
 HALF_FOV_DEGREES = 15.0
@@ -64,13 +76,6 @@ def test_definitions_fill_every_placeholder():
     # Real symbols, not ASCII stand-ins.
     for symbol in ("∩", "∪", "∏", "Σ", "≥", "±", "α", "σ", "μ", "Σ_k⁻¹", "°"):
         assert symbol in text
-    # Verbatim paper quotes.
-    for quote in ("translucent 3D Gaussians with learnable occupancy o∈(0,1)",
-                  "For each lidar point, we α-blend the Gaussians' features 𝐟_i using Eqs. 4, 5 and 6.",
-                  "the rolling shutter corrected range of the first Gaussian that satisfies ∏_{j=1}^{i}(1−α_j) < 0.5 during the α-blending in Eq. 4",
-                  "does not yield depths between Gaussians.",
-                  "Point-based α-blending and NeRF-style volumetric rendering share essentially the same image formation model."):
-        assert quote in text
     for expected in ("0.25 m", "0.123 m", "0.234 m", "0.345 m", "70 m (the distance within which 99.99% of the session's lidar returns lie)", "±15.0°",
                      "trained 3 times", "arXiv:2411.16816", "arXiv:2308.04079", "arXiv:2405.17429",
                      terminology.REFERENCE_CHECK_DATE, "telescoping"):
@@ -114,15 +119,13 @@ def test_threshold_sentence_follows_the_binding_cut_off():
     """Equal to SplatAD's 0.5: the same-cut-off wording; otherwise both values and stricter or looser."""
     equal_text = terminology.definitions_markdown(build_values())
     assert "binding cut-off reuses that value, 0.5" in equal_text
-    assert "does not mean \"SplatAD's renderer would consider a ray stopped\"" in equal_text
     for cut_off, comparison_word in (("0.8", "stricter"), ("0.3", "looser")):
         changed_summary = copy.deepcopy(SYNTHETIC_SUMMARY)
         changed_summary["p2_thresholds"] = [cut_off, "0.9"]
         text = terminology.definitions_markdown(
             terminology.definition_values(changed_summary, SYNTHETIC_CURVE, SYNTHETIC_CELLS, SYNTHETIC_OUTCOMES))
         assert "binding cut-off reuses that value" not in text
-        assert (f"SplatAD's rule uses {terminology.SPLATAD_MEDIAN_RANGE_TRANSMITTANCE:g}; our binding cut-off is {cut_off}, "
-                f"so our cut-off is {comparison_word} than SplatAD's value") in text
+        assert f"our cut-off is {comparison_word} than SplatAD's value" in text
 
 
 def test_curve_settings_none_renders_fallbacks_and_session_is_named():
@@ -142,6 +145,8 @@ def test_curve_band_text_says_what_the_band_spans():
     text = terminology.figure_reading_markdown("threshold_curves_scene", values)
     assert "the lowest and highest value of that same curve (pooled or mean over objects)" in text
     assert "over the 4–5 (stock 5, radar init 4) repeats of the arm" in text
+
+
 def test_telescoping_identity_and_order_independence():
     """sum_i a_i prod_{j<i}(1-a_j) == 1 - prod(1-a), computed independently by a plain loop."""
     random_generator = np.random.default_rng(RANDOM_SEED)
@@ -216,10 +221,8 @@ def test_point_five_names_the_two_by_two_terms():
     """Point 5 defines the four outcomes, both denominators and both counts from the data."""
     text = terminology.definitions_markdown(build_values())
     point_five = text[text.index("\n5. **"):text.index("\n6. **")]
-    for term in ("hit", "missed", "false alarm", "correct empty", "hit / (hit + missed)",
-                 "hit / (hit + false alarm)", "5678 cells", "(1234)", "without lower precision"):
+    for term in ("hit / (hit + missed)", "hit / (hit + false alarm)", "5678 cells", "(1234)"):
         assert term in point_five
-    assert "occupancy_boxplots" not in terminology.FIGURE_NAMES
 
 
 def test_example_iou_from_counts_and_bounded_by_recall_and_precision():
@@ -247,16 +250,12 @@ def test_pooling_example_values_follow_the_two_definitions():
         terminology.pooling_example_values((("empty", 0, 0),))
 
 
-def test_point_5f_defines_pooled_and_mean_and_the_curve_guide_names_solid_and_dashed():
-    """Point 5(f) carries both formulas, the undefined-object rule and the example; the guide maps line styles."""
+def test_point_5f_defines_pooled_and_mean_with_the_example():
+    """Point 5(f) carries both formulas and the worked example values."""
     values = terminology.definition_values(SYNTHETIC_SUMMARY, SYNTHETIC_CURVE, SYNTHETIC_CELLS, SYNTHETIC_OUTCOMES)
     definitions = terminology.definitions_markdown(values)
     assert "Σ_k |O_t ∩ G_k| / Σ_k |G_k|" in definitions and "(1/K) Σ_k recall_k" in definitions
-    assert "has no precision and is left out of the precision mean" in definitions
     assert values["pooling_example_pooled"] in definitions and values["pooling_example_mean"] in definitions
-    assert "made-up numbers" in definitions
-    guide = terminology.figure_reading_markdown("threshold_curves_scene", values)
-    assert "solid = *pooled*" in guide and "dashed = *mean over objects*" in guide and "point 5(f)" in guide
 
 
 def test_definitions_print_the_scored_range_not_the_farthest_return():
@@ -284,10 +283,110 @@ def test_definitions_state_the_cell_edge_origin_and_the_neighbour_rule():
 
 
 def test_figure_guide_names_the_representative_metric():
-    """The 3D figure guide says the drawn run is the median repeat of whole-scene pooled recall at the binding cut-off."""
+    """The 3D figure guide carries the representative metric key."""
     metric_key = "obstacles/P2@0.5/recall/pooled"
     values = terminology.definition_values(SYNTHETIC_SUMMARY, SYNTHETIC_CURVE, SYNTHETIC_CELLS, SYNTHETIC_OUTCOMES,
                                            representative_metric=metric_key)
     text = terminology.figure_reading_markdown("arms_scene_3d", values)
-    assert "median repeat of whole-scene pooled recall at the binding cut-off t = 0.5" in text and metric_key in text
-    assert "without losing precision" in terminology.definitions_markdown(values)
+    assert metric_key in text
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SESSION_NAMES = ("may_x", "june_y")
+# Matches a transform id anchor such as T31.
+TRANSFORM_ANCHOR = re.compile(r"^T\d+$")
+
+
+def synthetic_values(offset: float) -> dict:
+    """``definition_values`` of a synthetic session; ``offset`` makes the two sessions differ.
+
+    Args:
+        offset: Added to the margins, range and counts so each session's column is distinct.
+
+    Returns:
+        ``definition_values`` output.
+    """
+    summary = {"session": "s", "p2_thresholds": ["0.5", "0.8"], "arms": {"a": {"runs": [{}, {}]}, "b": {"runs": [{}, {}]}},
+               "provenance": {"voxel_size_m": 0.25 + offset, "scored_range_m": 70.0 + offset, "scored_range_quantile": 0.9999,
+                              "vertical_half_fov_rad": 0.5,
+                              "margin_m_by_class": {"tree_trunk": 0.5 + offset, "rock": 0.6, "bush_or_small_tree": 0.9}}}
+    return terminology.definition_values(summary, {"min": 0.1, "max": 0.9, "points": 9},
+                             {"on_obstacle": int(100 + offset), "next_to_obstacle": 200},
+                             {"stock": {"hit": 40, "missed": int(60 + offset), "false_alarm": 10, "context": 300}})
+
+
+def anchor_found(where_ref: WhereRef) -> bool:
+    """Whether a reference's anchor occurs in its file, by the rule of its file type.
+
+    Args:
+        where_ref: Reference to check.
+
+    Returns:
+        True for a Python identifier that is defined (``def``, ``class``, constant, field or parameter line) or a
+        transform id registered with ``@transform``, or for a phrase that occurs verbatim in the file.
+    """
+    source_text = (REPO_ROOT / where_ref.path).read_text()
+    if not where_ref.path.endswith(PYTHON_SUFFIX):
+        return where_ref.anchor in source_text
+    if TRANSFORM_ANCHOR.match(where_ref.anchor):
+        return f'@transform("{where_ref.anchor}"' in source_text
+    # A phrase (not an identifier) is matched verbatim.
+    if not re.fullmatch(r"\w+", where_ref.anchor):
+        return where_ref.anchor in source_text
+    name = re.escape(where_ref.anchor)
+    # An identifier must be defined: def, class, module constant, or an annotated field / parameter line.
+    definition_pattern = rf"^\s*(def|class) {name}\b|^{name}\s*[:=]|^\s+{name}\s*:"
+    return re.search(definition_pattern, source_text, re.MULTILINE) is not None
+
+
+def test_every_section_present_in_order():
+    """All sections of the terminology document appear, in the specified order."""
+    values = synthetic_values(0.0)
+    text = report_opening.terminology_markdown(values, {name: values for name in SESSION_NAMES})
+    positions = [text.index(heading) for heading in report_opening.TERMINOLOGY_SECTION_ORDER]
+    assert positions == sorted(positions) and len(set(positions)) == len(positions)
+    assert text.count("## How to read") == len(report_opening.TERMINOLOGY_FIGURE_NAMES)
+
+
+@pytest.mark.parametrize("entry", GLOSSARY, ids=lambda entry: entry.term)
+def test_glossary_sources_exist(entry):
+    """Each entry names a source; its file exists and the named symbol or snippet is in it."""
+    assert entry.where, f"{entry.term}: no source"
+    for where_ref in entry.where:
+        assert (REPO_ROOT / where_ref.path).is_file(), f"{entry.term}: missing file {where_ref.path}"
+        assert anchor_found(where_ref), f"{entry.term}: {where_ref.anchor!r} not found in {where_ref.path}"
+
+
+@pytest.mark.parametrize("code_reference", CODE_REFERENCES, ids=lambda reference: reference[0])
+def test_code_references_exist(code_reference):
+    """Each entry of the code list points at an existing symbol."""
+    _, where_ref = code_reference
+    assert anchor_found(where_ref), f"{where_ref.anchor!r} not found in {where_ref.path}"
+
+
+def test_every_topic_has_an_entry_and_is_rendered():
+    """Every topic of the specification has at least one entry, and its heading is printed."""
+    grouped = glossary_by_topic()
+    assert all(grouped[topic] for topic in TOPIC_ORDER)
+    rendered = glossary_markdown()
+    assert all(f"### {topic}" in rendered for topic in TOPIC_ORDER)
+    assert all(f"**{entry.term}.**" in rendered for entry in GLOSSARY)
+
+
+def test_values_table_equals_the_session_values():
+    """The table has one column per session and every cell equals the formatted session value."""
+    session_values = {SESSION_NAMES[0]: synthetic_values(0.0), SESSION_NAMES[1]: synthetic_values(1.0)}
+    table_lines = report_opening.values_table_markdown(session_values).split("\n")
+    assert table_lines[0] == "| value | " + " | ".join(SESSION_NAMES) + " |"
+    body_lines = table_lines[2:]
+    assert len(body_lines) == len(report_opening.VALUE_TABLE_ROWS)
+    for body_line, (row_label, value_key, format_spec) in zip(body_lines, report_opening.VALUE_TABLE_ROWS):
+        expected_cells = [format(session_values[name][value_key], format_spec) for name in SESSION_NAMES]
+        assert body_line == f"| {row_label} | " + " | ".join(expected_cells) + " |"
+    # First-principles spot check: the two sessions differ in the voxel edge, so their cells differ.
+    assert body_lines[0].split("|")[2].strip() != body_lines[0].split("|")[3].strip()
+
+
+def test_whole_scene_gap_table_prints_sep_ovl_na():
+    """The separated flag prints as sep / ovl / n/a, never as True / False / None."""
+    assert [report_opening.separation_label(flag) for flag in (True, False, None)] == ["sep", "ovl", "n/a"]

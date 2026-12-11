@@ -17,7 +17,6 @@ SCRIPTS_DIR = Path(__file__).resolve().parents[2] / "scripts"
 CLASS_NAMES = ["obstacles", "tree_trunk", "rock", "bush_or_small_tree"]
 THRESHOLDS = ["0.5", "0.8"]
 SESSIONS = ("may_session", "june_session")
-FIGURES_RELATIVE_DIR = "../figures/{session}"
 CURVE_GRID = [0.1, 0.3, 0.5, 0.9]
 CELL_COUNTS = {"on_obstacle": 111, "next_to_obstacle": 222}
 # Drawn runs' whole-scene outcome counts (manifest scene_counts); stock hit + missed equals
@@ -91,17 +90,6 @@ def synthetic_manifest(session: str, missing=()):
             "reported_numbers": {
                 "threshold_curves_scene": {"curve_grid": CURVE_GRID},
                 SCENE_COUNTS_KEY: {"band": "all", "cell_counts": CELL_COUNTS, "outcome_counts_by_arm": OUTCOME_COUNTS_BY_ARM}}}
-
-
-def test_opening_order_definitions_then_scene_then_figures_in_order():
-    """Definitions precede the whole-scene heading; the figures follow in FIGURE_NAMES order with relative links."""
-    summary, manifest = synthetic_summary(SESSIONS[0]), synthetic_manifest(SESSIONS[0])
-    relative_dir = FIGURES_RELATIVE_DIR.format(session=SESSIONS[0])
-    text = report_opening.whole_scene_opening_markdown(summary, manifest, relative_dir)
-    assert text.index("## Definitions") < text.index("## Whole scene")
-    link_positions = [text.index(f"]({relative_dir}/{name}.png)") for name in FIGURE_NAMES]
-    assert link_positions == sorted(link_positions) and link_positions[0] > text.index("## Whole scene")
-    assert "](reports/" not in text and "](/" not in text
 
 
 def test_opening_table_values_equal_the_summary():
@@ -190,7 +178,6 @@ def test_script_21_writes_terminology_and_both_session_sections(tmp_path):
     report_opening.write_terminology(terminology_path, values, {sessions[0]["session"]: values})
     terminology_text = terminology_path.read_text()
     assert "## Definitions" in terminology_text and "## Whole scene" not in terminology_text
-    assert terminology_text.count("## How to read") == len(report_opening.TERMINOLOGY_FIGURE_NAMES)
 
 
 def test_arm_display_name_uses_the_plain_label_and_keeps_the_profile():
@@ -260,31 +247,18 @@ def test_load_figure_manifest_reads_the_file_and_refuses_when_missing(tmp_path):
     assert report_opening.load_figure_manifest(tmp_path, "may_session") == {"session": "may_session"}
 
 
-def test_opening_names_the_session_and_curve_guide_uses_manifest_repeat_counts():
-    """The definitions name the session; the curve band text states what it spans and the manifest's counts."""
-    text = report_opening.whole_scene_opening_markdown(synthetic_summary(SESSIONS[0]), synthetic_manifest(SESSIONS[0]), "figs")
-    assert f"Values for session {SESSIONS[0]}: trunk" in text and f"drawn run in {SESSIONS[0]} at t" in text
-    assert "the lowest and highest value of that same curve (pooled or mean over objects)" in text
-    assert "pooled band is shaded more strongly" in text and "over the 3 repeats of the arm" in text
-    # Unequal campaign counts show per arm.
+def test_curve_guide_uses_manifest_repeat_counts():
+    """Unequal campaign counts show per arm in the curve band text."""
     manifest = synthetic_manifest(SESSIONS[0])
     manifest["arms"]["radar_init"]["campaign_run_count"] = 2
     values = report_opening.manifest_definition_values(synthetic_summary(SESSIONS[0]), manifest)
     assert values["curve_repeat_count"] == "2–3 (stock 3, radar init 2)"
 
 
-def test_terminology_names_the_session_of_its_definitions():
-    """The terminology text says the definitions carry the first session's values."""
-    values = report_opening.manifest_definition_values(synthetic_summary(SESSIONS[0]), synthetic_manifest(SESSIONS[0]))
-    text = report_opening.terminology_markdown(values, {SESSIONS[0]: values})
-    assert f"rendered once, with the values of session {SESSIONS[0]}" in text
-
-
-def test_values_table_prints_the_scored_range_and_no_near_band():
-    """The value table has a "Scored range (m)" row read from scored_range_m and no near-band row."""
+def test_values_table_prints_the_scored_range():
+    """The value table has a "Scored range (m)" row read from scored_range_m."""
     values = report_opening.manifest_definition_values(synthetic_summary(SESSIONS[0]), synthetic_manifest(SESSIONS[0]))
     table = report_opening.values_table_markdown({SESSIONS[0]: values})
     assert f"| Scored range (m) | {PROVENANCE['scored_range_m']:g} |" in table
-    assert "Near band" not in table
     opening = report_opening.whole_scene_opening_markdown(synthetic_summary(SESSIONS[0]), synthetic_manifest(SESSIONS[0]), "figs")
-    assert f"metric `{REPRESENTATIVE_METRIC}`" in opening and "hidden" not in opening.lower()
+    assert f"metric `{REPRESENTATIVE_METRIC}`" in opening

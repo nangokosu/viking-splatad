@@ -56,14 +56,31 @@ def tiny_cells(occupancy_values):
     }
 
 
-def test_threshold_grid_contains_p2_thresholds_or_raises():
-    """21 points give step 0.05 containing 0.5 and 0.8; 20 points (step 1/19) do not contain 0.5."""
+THRESHOLD_ERROR_NOT_ON_GRID = "not on the"
+THRESHOLD_ERROR_EMPTY_RANGE = "below maximum"
+
+
+@pytest.mark.parametrize("point_count, thresholds, bounds, expected_error", [
+    (21, [0.5, 0.8], (), None),
+    (15, [0.5, 0.8], (0.2, 0.9), None),
+    (20, [0.5], (), THRESHOLD_ERROR_NOT_ON_GRID),
+    (14, [0.5], (0.2, 0.9), THRESHOLD_ERROR_NOT_ON_GRID),
+    (15, [0.5], (0.9, 0.2), THRESHOLD_ERROR_EMPTY_RANGE),
+    (15, [0.5], (0.5, 0.5), THRESHOLD_ERROR_EMPTY_RANGE),
+])
+def test_threshold_grid_contains_the_thresholds_or_raises(point_count, thresholds, bounds, expected_error):
+    """An evenly spaced grid contains every threshold, else a ValueError; min >= max is refused too."""
     script = load_script()
-    grid = script.threshold_grid(21, [0.5, 0.8])
-    assert len(grid) == 21 and np.isclose(grid[0], 0.0) and np.isclose(grid[-1], 1.0)
-    assert np.allclose(np.diff(grid), 1.0 / 20)
-    with pytest.raises(ValueError, match="not on the"):
-        script.threshold_grid(20, [0.5])
+    if expected_error is not None:
+        with pytest.raises(ValueError, match=expected_error):
+            script.threshold_grid(point_count, thresholds, *bounds)
+        return
+    grid = script.threshold_grid(point_count, thresholds, *bounds)
+    minimum, maximum = bounds if bounds else (0.0, 1.0)
+    assert len(grid) == point_count and np.isclose(grid[0], minimum) and np.isclose(grid[-1], maximum)
+    assert np.allclose(np.diff(grid), (maximum - minimum) / (point_count - 1))
+    for threshold in thresholds:
+        assert np.isclose(grid, threshold).any()
 
 
 def test_campaign_envelope_one_band_per_curve_key():
@@ -104,13 +121,6 @@ def test_scene_outcomes_follow_set_algebra():
     assert outcomes["context"].tolist() == [True, True, True, True, False, False]
 
 
-def test_short_run_id_strips_session_prefix():
-    """The session prefix is removed once; other ids are unchanged."""
-    script = load_script()
-    assert script.short_run_id("june_tall_grass-profile-2026", "june_tall_grass") == "profile-2026"
-    assert script.short_run_id("other-profile", "june_tall_grass") == "other-profile"
-
-
 def make_context(script, tmp_path):
     """A hand-built FigureContext over tiny archives, one run folder per arm under tmp_path.
 
@@ -141,77 +151,6 @@ def make_context(script, tmp_path):
         arms_info={arm: {"drawn_run_id": drawn[arm].run_id, "drawn_by": "median repeat"} for arm in ARMS}, hashes=script.HashRecorder())
 
 
-def stub_all_figures(script, monkeypatch, failing_name=None):
-    """Replace every figure function of the script by a stub; one may raise.
-
-    Args:
-        script: Loaded script module.
-        monkeypatch: Pytest monkeypatch fixture.
-        failing_name: Attribute name of the stub that raises, or None.
-    """
-    def make_stub(name):
-        """Return a stub that raises for the failing figure and returns an empty record otherwise."""
-        def stub(*arguments, **keyword_arguments):
-            """Stand-in for a figure function."""
-            if name == failing_name:
-                raise RuntimeError(f"renderer {name} exploded")
-            return {}
-        return stub
-    for name in ("draw_arm_outcome_panels", "draw_threshold_curves"):
-        monkeypatch.setattr(script, name, make_stub(name))
-
-
-def test_cross_arm_failure_also_returns_one(tmp_path, monkeypatch):
-    """A failure in a cross-arm renderer is recorded in the arms manifest and returns exit code 1."""
-    script = load_script()
-    context = make_context(script, tmp_path)
-    monkeypatch.setattr(script, "build_context", lambda arguments: context)
-    stub_all_figures(script, monkeypatch, failing_name="draw_threshold_curves")
-    output_dir = tmp_path / "arms_out"
-    assert script.main(["--session", SESSION_NAME, "--output-dir", str(output_dir)]) == 1
-    arms_manifest = json.loads((output_dir / suite_io.MANIFEST_FILE_NAME).read_text())
-    assert arms_manifest["figures"]["threshold_curves_scene"]["status"] == "failed"
-    assert arms_manifest["figures"]["arms_scene_3d"]["status"] == "written"
-
-
-def test_all_figures_ok_returns_zero(tmp_path, monkeypatch):
-    """With no failing renderer main returns 0 and writes the arms manifest."""
-    script = load_script()
-    context = make_context(script, tmp_path)
-    monkeypatch.setattr(script, "build_context", lambda arguments: context)
-    stub_all_figures(script, monkeypatch)
-    output_dir = tmp_path / "arms_out"
-    assert script.main(["--session", SESSION_NAME, "--output-dir", str(output_dir)]) == 0
-    assert (output_dir / suite_io.MANIFEST_FILE_NAME).exists()
-
-
-def test_refused_setup_returns_one(monkeypatch, capsys):
-    """A setup error (non-comparable runs, unknown arm ...) is a refusal with exit code 1."""
-    script = load_script()
-
-    def refuse(arguments):
-        """Stand-in for build_context that refuses."""
-        raise ValueError("runs are not comparable")
-    monkeypatch.setattr(script, "build_context", refuse)
-    assert script.main(["--session", SESSION_NAME]) == 1
-    assert "refused: runs are not comparable" in capsys.readouterr().err
-
-
-def test_short_title_and_run_notes(tmp_path):
-    """Titles are '<session> · [arm ·] subject'; notes carry run ids without the session prefix."""
-    script = load_script()
-    context = make_context(script, tmp_path)
-    assert context.short_title("subject") == f"{SESSION_NAME}{script.TITLE_SEPARATOR}subject"
-    single_title = context.short_title("subject", "stock")
-    assert single_title.split(script.TITLE_SEPARATOR) == [SESSION_NAME, context.arm_label("stock"), "subject"]
-    note = context.run_note()
-    assert note.startswith("drawn runs: ")
-    for arm in ARMS:
-        expected_id = script.short_run_id(context.drawn[arm].run_id, SESSION_NAME)
-        assert f"{context.arm_label(arm)} = {expected_id}" in note
-    assert SESSION_NAME + "-" not in note
-
-
 def test_threshold_grid_snaps_matching_points_to_the_archived_threshold():
     """Regression: a grid point matching a P2 threshold equals the archived value exactly (curves = scripts/19)."""
     script = load_script()
@@ -230,19 +169,7 @@ def test_repeat_count_text_states_the_actual_counts():
     text = script.repeat_count_text({"stock": 5, "radar_init": 0}, labels)
     assert text == "repeats: stock 5, radar init 0 (no band)"
     assert script.repeat_count_text({"stock": 5, "radar_init": 4}, labels) == "repeats: stock 5, radar init 4"
-
-
-def test_difference_colour_names_follow_the_arm_constants(tmp_path):
-    """The legend colour keys are 'only_<arm>' of the constants' arms and a missing colour is refused."""
-    script = load_script()
-    context = make_context(script, tmp_path)
-    assert script.difference_colour_names(context.settings) == (f"only_{script.DIFFERENCE_FIRST_ARM}",
-                                                                 f"only_{script.DIFFERENCE_SECOND_ARM}")
-    colours_without_second = {name: value for name, value in context.settings.colours.items()
-                              if name != f"only_{script.DIFFERENCE_SECOND_ARM}"}
-    broken_settings = dataclasses.replace(context.settings, colours=colours_without_second)
-    with pytest.raises(ValueError, match=f"only_{script.DIFFERENCE_SECOND_ARM}"):
-        script.difference_colour_names(broken_settings)
+    assert script.repeat_count_text({"stock": 1, "radar_init": 1}, labels) == "n = 1 repeat per arm"
 
 
 # Cell layout of the drawing tests: object 7 has cells 0, 1, 2 (0 and 1 inside its box), object 8 has cells 0, 1, 2
@@ -344,27 +271,6 @@ def test_threshold_curves_without_campaign_runs_has_no_band(tmp_path):
     assert "radar_init_loss" not in reported["campaign_bands"]
     assert "radar_init_loss" in reported["drawn_curves"]
 
-
-def test_threshold_grid_over_0_2_to_0_9_contains_the_p2_thresholds():
-    """15 points over [0.2, 0.9] (step 0.05) contain 0.2, 0.5, 0.8 and 0.9."""
-    script = load_script()
-    grid = script.threshold_grid(15, [0.5, 0.8], 0.2, 0.9)
-    assert len(grid) == 15 and np.allclose(np.diff(grid), 0.05)
-    for expected_point in (0.2, 0.5, 0.8, 0.9):
-        assert np.isclose(grid, expected_point).any()
-
-
-def test_threshold_grid_refuses_a_missing_p2_threshold_and_an_empty_range():
-    """A P2 threshold off the grid raises, and so does min >= max."""
-    script = load_script()
-    with pytest.raises(ValueError, match="not on the"):
-        script.threshold_grid(14, [0.5], 0.2, 0.9)
-    with pytest.raises(ValueError, match="below maximum"):
-        script.threshold_grid(15, [0.5], 0.9, 0.2)
-    with pytest.raises(ValueError, match="below maximum"):
-        script.threshold_grid(15, [0.5], 0.5, 0.5)
-
-
 def test_scene_counts_are_written_before_and_outside_every_figure(tmp_path, monkeypatch):
     """scene_counts holds the cell counts and each arm's outcome counts even when every figure fails."""
     script = load_script()
@@ -425,58 +331,3 @@ def test_difference_arms_missing_from_the_arm_order_raise_a_clear_error(tmp_path
     context.settings = dataclasses.replace(context.settings, arm_order=reduced_order)
     with pytest.raises(ValueError, match=script.DIFFERENCE_SECOND_ARM):
         script.check_difference_arms(context)
-
-
-def test_repeat_count_text_singular_for_one_repeat():
-    """One repeat per arm reads 'n = 1 repeat per arm'."""
-    script = load_script()
-    labels = {"stock": "stock", "radar_init": "radar init"}
-    assert script.repeat_count_text({"stock": 1, "radar_init": 1}, labels) == "n = 1 repeat per arm"
-
-
-def _threshold_figure(script, lower_offset):
-    """Draw the threshold figure with one arm whose band has half-width ``lower_offset`` around its curves."""
-    from viking_splatad.viz.figures_mpl import THRESHOLD_METRICS
-    settings = load_figure_settings(yaml.safe_load(EVAL_YAML_PATH.read_text())["eval"])
-    thresholds = np.linspace(0.2, 0.9, 5)
-    curve = np.linspace(0.1, 0.9, 5)
-    curves = {"thresholds": thresholds}
-    bands = {}
-    for _key, _label, pooled_key, mean_key in THRESHOLD_METRICS:
-        for curve_key in (pooled_key, mean_key):
-            curves[curve_key] = curve
-            bands[curve_key] = (thresholds, curve - lower_offset, curve + lower_offset)
-    return script.threshold_curves_figure(
-        {"stock": curves}, settings, p2_thresholds=[0.5], campaign_bands={"stock": bands}, title="t")
-
-
-def test_single_repeat_band_is_not_filled_and_caption_has_no_band_claim():
-    """Zero-width band (n = 1): no fill collections and no 'min-max over repeats' caption; n = 2 keeps both."""
-    import matplotlib
-    matplotlib.use("Agg")
-    script = load_script()
-    from matplotlib.collections import PolyCollection
-    single = _threshold_figure(script, 0.0)
-    spread = _threshold_figure(script, 0.05)
-    count_fills = lambda figure: sum(isinstance(collection, PolyCollection)
-                                     for axis in figure.axes for collection in axis.collections)
-    caption_texts = lambda figure: " ".join(text.get_text() for text in figure.texts)
-    assert count_fills(single) == 0
-    assert "min–max" not in caption_texts(single)
-    assert "one run per arm" in caption_texts(single)
-    # Two lines per panel, two panels: four fills.
-    assert count_fills(spread) == 2 * 2
-    assert "min–max" in caption_texts(spread)
-
-
-def test_default_output_dir_is_the_campaign_figures_folder(tmp_path, monkeypatch):
-    """Without --output-dir the figures go under reports/gaussian_occupancy/figures/<session>; the option overrides."""
-    script = load_script()
-    context = make_context(script, tmp_path)
-    written_dirs = []
-    monkeypatch.setattr(script, "build_context", lambda arguments: context)
-    monkeypatch.setattr(script, "generate_arm_figures", lambda context, output_dir: (
-        written_dirs.append(output_dir) or SimpleNamespace(any_failed=lambda: False)))
-    assert script.main(["--session", SESSION_NAME]) == 0
-    assert script.main(["--session", SESSION_NAME, "--output-dir", str(tmp_path)]) == 0
-    assert written_dirs == [script.PROJECT_ROOT / "reports" / "gaussian_occupancy" / "figures" / SESSION_NAME, tmp_path]

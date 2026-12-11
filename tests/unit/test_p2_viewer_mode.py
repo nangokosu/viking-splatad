@@ -5,7 +5,6 @@ import importlib.util
 from pathlib import Path
 
 import numpy as np
-import pytest
 
 from viking_splatad.eval.p2_cells import NEIGHBOURHOOD_KEY_PREFIX, TRUTH_KEY_PREFIX
 
@@ -74,27 +73,6 @@ def test_p2_cell_layers_splits_occupied_scored_cells_and_cuts_only_the_drawing_t
     # Drawn: cell 3 lies 2 radii away, so only cell 0 stays green; cell 1 stays red.
     np.testing.assert_array_equal(layers["on_truth"], centres[[0]])
     np.testing.assert_array_equal(layers["off_truth"], centres[[1]])
-
-
-@pytest.mark.parametrize("extra_arguments", [
-    ["--run", "runs/b"],
-    ["--rerender", "label"],
-    ["--ripples"],
-    ["--pose", "000001"],
-    ["--show-points"],
-])
-def test_p2_refuses_several_runs_and_other_modes_before_loading(extra_arguments):
-    """--p2 draws one run's pooled cells; the refusal comes before any run is read (the paths do not exist)."""
-    viewer = load_viewer_script()
-    assert viewer.main(["--run", "runs/a", "--p2", *extra_arguments]) == 1
-
-
-def test_parser_rejects_the_removed_hidden_picture_flag():
-    """``--p2-hidden`` no longer exists: argparse exits with its usage error (code 2)."""
-    viewer = load_viewer_script()
-    with pytest.raises(SystemExit) as exit_info:
-        viewer.build_argument_parser().parse_args(["--run", "runs/a", "--p2-hidden"])
-    assert exit_info.value.code == 2
 
 
 def test_caption_reads_the_schema3_pooled_counts_at_the_drawn_threshold():

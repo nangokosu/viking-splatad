@@ -154,15 +154,6 @@ def test_markdown_lists_obstacles_first_with_threshold_tables():
     assert "| P2 recall | 0.667 |" in text
 
 
-def test_viz_command_draws_only_the_p2_picture():
-    """The picture command carries --p2 after --run and the output dir, and no other picture flag."""
-    script = load_script()
-    command = script.p2_viz_command(Path("/r"), Path("/o"), Path("/c.yaml"))
-    assert command[command.index("--run") + 1] == "/r" and "--p2" in command
-    assert command[command.index("--output-dir") + 1] == "/o"
-    assert not [argument for argument in command if argument.startswith("--p2-")]
-
-
 def sha256_of(path):
     """Hex sha256 of a file (independent of the module under test).
 

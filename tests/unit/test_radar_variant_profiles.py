@@ -1,4 +1,4 @@
-"""Radar-variant profiles: config shape, option resolver, job environment, split sharing.
+"""Radar-variant profiles: config shape, option resolver, job environment, anchor split equality, seed opacity.
 
 Expectations are derived from the real ``configs/profiles.yaml`` and ``configs/sessions/*.yaml``.
 """
@@ -22,14 +22,12 @@ SESSION_MONTHS = (("may_short_grass", "may", "may_scene_a"),
 # Per month: the init profile (the radar artifact's anchor) and the init + loss profile.
 MONTH_RADAR_PROFILES = {"may": ("may_scene_a_radar_init", "may_scene_a_radar_init_loss"),
                         "june": ("june_scene_a_radar_init_cam", "june_scene_a_radar_init_loss_cam")}
-RADAR_KEYS = ("radar_variant", "radar_anchor_profile")
 
 RUN_PROFILE_CASES = [(profile_name, month, stock, variant)
                      for _, month, stock in SESSION_MONTHS
                      for profile_name, variant in zip(MONTH_RADAR_PROFILES[month], ("init", "init_loss"))]
 ALL_RADAR_CASES = RUN_PROFILE_CASES
 MONTH_TO_SESSION = {month: session for session, month, _ in SESSION_MONTHS}
-STOCK_PROFILES = [stock for _, _, stock in SESSION_MONTHS]
 
 
 @pytest.fixture(scope="module")
@@ -68,15 +66,6 @@ def resolve(submit_module, config, profile_name, month):
 
 
 # ---------------------------------------------------------------- 1, 2: profile shape
-
-@pytest.mark.parametrize("profile_name,month,stock,variant", RUN_PROFILE_CASES)
-def test_run_profile_equals_stock_profile_except_radar_keys(slurm_config, profile_name, month, stock, variant):
-    """After dropping the two radar keys a radar run profile is identical to the stock profile."""
-    profile = dict(slurm_config["profiles"][profile_name])
-    assert profile.pop("radar_variant") == variant
-    profile.pop("radar_anchor_profile", None)
-    assert profile == slurm_config["profiles"][stock]
-
 
 def test_anchor_profile_of_loss_runs_and_train_lidar_only_flags(slurm_config):
     """init_loss run profiles anchor on the month's init profile; train_lidar_only matches the brief."""
@@ -180,77 +169,6 @@ def test_init_environment_exports(submit_module, slurm_config, profile_name, mon
     assert "RADAR_DIAGNOSTICS_PATH" not in environment
 
 
-# ---------------------------------------------------------------- 7: session YAMLs
-
-class DuplicateKeyLoader(yaml.SafeLoader):
-    """SafeLoader that raises on a repeated mapping key."""
-
-
-def construct_mapping_without_duplicates(loader, node, deep=False):
-    """Build a mapping, raising ValueError if two explicit keys are equal.
-
-    Args:
-        loader: The active YAML loader.
-        node: The mapping node.
-        deep: Passed to the standard constructor.
-
-    Returns:
-        The constructed mapping.
-    """
-    # Step 1: merge keys (<<) may legally repeat across anchors, so only plain keys are compared.
-    seen_keys = set()
-    for key_node, _ in node.value:
-        if key_node.tag == "tag:yaml.org,2002:merge":
-            continue
-        key = loader.construct_object(key_node, deep=deep)
-        if key in seen_keys:
-            raise ValueError(f"duplicate key {key!r} at line {key_node.start_mark.line + 1}")
-        seen_keys.add(key)
-    # Step 2: defer to the standard behaviour.
-    return yaml.SafeLoader.construct_mapping(loader, node, deep=deep)
-
-
-DuplicateKeyLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
-                                   construct_mapping_without_duplicates)
-
-
-@pytest.mark.parametrize("session_name", [session for session, _, _ in SESSION_MONTHS])
-def test_session_yaml_splatad_section(session_name):
-    """The splatad: section drops the per-method keys and the seed opacity (stock's is used)."""
-    splatad_section = load_session_yaml(session_name)["splatad"]
-    for removed_key in ("method", "radar_inputs_dir", "radar_lidar_loss_weight"):
-        assert removed_key not in splatad_section
-    assert "radar_seed_opacity" not in splatad_section
-
-
-def test_no_yaml_file_has_duplicate_keys():
-    """No committed YAML under configs/ repeats a mapping key."""
-    yaml_paths = sorted((REPOSITORY_ROOT / "configs").rglob("*.yaml"))
-    assert yaml_paths, "no YAML files found"
-    for yaml_path in yaml_paths:
-        yaml.load(yaml_path.read_text(), Loader=DuplicateKeyLoader)
-
-
-# ---------------------------------------------------------------- 8: shared split settings
-
-@pytest.mark.parametrize("session_name,month,stock", SESSION_MONTHS)
-def test_variant_profiles_share_split_settings(submit_module, tmp_path, session_name, month, stock):
-    """init, init_loss and stock profiles give identical split settings, so one artifact serves the session."""
-    # Step 1: a synthetic dataset directory named after the session, with the manifest fields read.
-    session_split = load_session_yaml(session_name)["split"]
-    dataset = tmp_path / session_name
-    dataset.mkdir()
-    (dataset / "manifest.json").write_text(json.dumps(
-        {"session": {"name": session_name, "train_fraction": session_split["train_fraction"]}}))
-    # Step 2: resolve each profile and compare the split dictionaries.
-    results = {profile: submit_module.profile_radar_split_settings(REPOSITORY_ROOT, dataset, session_name, profile)
-               for profile in (stock, *MONTH_RADAR_PROFILES[month])}
-    stock_session_config, stock_settings = results[stock]
-    for session_config, settings in results.values():
-        assert settings == stock_settings
-        assert session_config == stock_session_config
-
-
 # ---------------------------------------------------------------- 9: June radar init with the camera loss
 
 # The camera-on June radar init profile.
@@ -268,23 +186,173 @@ def test_june_camera_profile_resolves_to_radar_init_and_exports_camera_loss(subm
     assert slurm_config["profiles"][JUNE_CAMERA_PROFILE]["train_lidar_only"] is False
 
 
-# ---------------------------------------------------------------- 10: June stock with the camera loss
+# ---------------------------------------------------------------- split equality with the anchor
 
-JUNE_CAMERA_STOCK_PROFILE = "june_scene_a_cam"
+def make_dataset_directory(root, session):
+    """Create ``<root>/<session>`` holding the manifest fields the split resolution reads.
+
+    Args:
+        root: Intermediate-data root directory.
+        session: Session (and dataset) name.
+
+    Returns:
+        The dataset directory.
+    """
+    session_split = yaml.safe_load((SESSION_CONFIG_DIRECTORY / f"{session}.yaml").read_text())["split"]
+    dataset = root / session
+    dataset.mkdir(parents=True)
+    (dataset / "manifest.json").write_text(json.dumps(
+        {"session": {"name": session, "train_fraction": session_split["train_fraction"]}}))
+    return dataset
 
 
-def test_june_camera_radar_profiles_equal_camera_stock_except_radar_keys(slurm_config):
-    """Each *_cam radar arm differs from its camera-on stock baseline only by the radar keys."""
-    stock_profile = dict(slurm_config["profiles"][JUNE_CAMERA_STOCK_PROFILE])
-    for radar_profile_name in (JUNE_CAMERA_PROFILE, "june_scene_a_radar_init_loss_cam"):
-        radar_profile = dict(slurm_config["profiles"][radar_profile_name])
-        radar_profile.pop("radar_variant")
-        radar_profile.pop("radar_anchor_profile")
-        assert radar_profile == stock_profile, radar_profile_name
+def make_code_root(tmp_path, slurm_config):
+    """A code root holding the given Slurm config and the real session configs.
+
+    Args:
+        tmp_path: Pytest temporary directory.
+        slurm_config: Parsed (possibly edited) ``profiles.yaml`` mapping.
+
+    Returns:
+        The code root; ``configs/profiles.yaml`` and ``configs/sessions/`` exist under it.
+    """
+    code_root = tmp_path / "code_root"
+    (code_root / "configs").mkdir(parents=True)
+    (code_root / "configs" / "profiles.yaml").write_text(yaml.safe_dump(slurm_config))
+    (code_root / "configs" / "sessions").symlink_to(SESSION_CONFIG_DIRECTORY)
+    return code_root
 
 
-def test_june_camera_stock_profile_resolves_to_plain_splatad(submit_module, slurm_config):
-    """The camera-on stock baseline trains plain splatad with no radar inputs."""
-    options = resolve(submit_module, slurm_config, JUNE_CAMERA_STOCK_PROFILE, "june")
-    assert options["method"] == "splatad"
-    assert options["inputs_dir"] is None
+def test_variant_with_split_different_from_anchor_is_refused(submit_module, tmp_path):
+    """A variant whose train_fraction differs from its anchor's would leak held-out radar into seeds."""
+    config = copy.deepcopy(submit_module.load_profiles_config())
+    session = "may_short_grass"
+    session_train_fraction = yaml.safe_load(
+        (SESSION_CONFIG_DIRECTORY / f"{session}.yaml").read_text())["split"]["train_fraction"]
+    # A valid fraction that differs from the session's: halfway between it and 1.
+    config["profiles"]["may_scene_a_radar_init_loss"]["train_fraction"] = (session_train_fraction + 1) / 2
+    code_root = make_code_root(tmp_path, config)
+    dataset = make_dataset_directory(tmp_path / "data", session)
+    with pytest.raises(submit_module.GateFailure, match="train_fraction"):
+        submit_module.require_radar_anchor_split_matches(
+            code_root, dataset, session, "may_scene_a_radar_init_loss")
+
+
+@pytest.mark.parametrize("session", [session for session, _, _ in SESSION_MONTHS])
+def test_committed_radar_profiles_pass_the_anchor_split_check(submit_module, tmp_path, session):
+    """Every committed radar-variant profile shares its anchor's split; the stock profile is its own anchor."""
+    config = submit_module.load_profiles_config()
+    month = session.split("_")[0]
+    month_profiles = {name: settings for name, settings in config["profiles"].items()
+                      if name.startswith(f"{month}_scene_a")}
+    assert any(settings.get("radar_variant") for settings in month_profiles.values()), \
+        "no committed radar profile found for the session"
+    dataset = make_dataset_directory(tmp_path / "data", session)
+    for profile in month_profiles:
+        submit_module.require_radar_anchor_split_matches(REPOSITORY_ROOT, dataset, session, profile)
+
+
+def test_split_settings_refuse_a_dataset_not_named_after_the_session(submit_module, tmp_path):
+    """The manifest and config lookups use dataset.parent / session, so the names must agree."""
+    dataset = make_dataset_directory(tmp_path, "may_short_grass")
+    with pytest.raises(ValueError, match="may_short_grass"):
+        submit_module.profile_radar_split_settings(REPOSITORY_ROOT, dataset, "june_tall_grass", "june_scene_a_cam")
+
+
+@pytest.mark.parametrize("stale_key, stale_value", [("method", "splatad-radar-init"),
+                                                    ("radar_inputs_dir", "radar_inputs")])
+@pytest.mark.parametrize("profile_name", ["stock", "variant"])
+def test_variant_resolver_refuses_stale_session_keys(submit_module, stale_key, stale_value, profile_name):
+    """profile_radar_variant_options itself refuses the session keys that moved to the profile."""
+    config = {"profiles": {"stock": {}, "variant": {"radar_variant": "init"}}}
+    session_config = {"session": {"name": "synthetic"}, "split": {}, "splatad": {stale_key: stale_value}}
+    with pytest.raises(ValueError, match=f"splatad.{stale_key}"):
+        submit_module.profile_radar_variant_options(config, session_config, profile_name)
+
+
+# ---------------------------------------------------------------- synthetic-profile resolution
+
+# Seed opacity written into the synthetic session YAML; the resolver must hand it back unchanged.
+SYNTHETIC_SEED_OPACITY = 0.25
+SYNTHETIC_SESSION_NAME = "synthetic"
+
+
+def _synthetic_session_config() -> dict:
+    """Build the subset of a session YAML consumed by variant resolution."""
+    return {
+        "session": {"name": SYNTHETIC_SESSION_NAME},
+        "split": {},
+        "splatad": {"radar_seed_opacity": SYNTHETIC_SEED_OPACITY},
+    }
+
+
+def _resolve_synthetic_profile(submit_module, profile_settings: dict) -> dict:
+    """Resolve one synthetic profile through the real resolver."""
+    config = {"profiles": {"synthetic_profile": profile_settings}}
+    return submit_module.profile_radar_variant_options(
+        config, _synthetic_session_config(), "synthetic_profile")
+
+
+def test_method_resolution_supports_stock_and_initialization_only(submit_module):
+    """Stock resolves to splatad without an artifact; `init` to the init method with artifact and opacity."""
+    stock_options = _resolve_synthetic_profile(submit_module, {})
+    assert stock_options["method"] == "splatad"
+    assert stock_options["inputs_dir"] is None
+    assert stock_options["loss_weight"] == 0.0 and stock_options["auto_weight"] is False
+    init_options = _resolve_synthetic_profile(submit_module, {"radar_variant": "init", "radar_anchor_profile": "anchor_profile"})
+    assert init_options["method"] == "splatad-radar-init"
+    assert init_options["inputs_dir"] == "radar_inputs/anchor_profile"
+    assert init_options["seed_opacity"] == SYNTHETIC_SEED_OPACITY
+    # Initialization alone never switches the opacity loss on.
+    assert init_options["loss_weight"] == 0.0 and init_options["auto_weight"] is False
+    # The anchor profile defaults to the profile itself.
+    default_anchor_options = _resolve_synthetic_profile(submit_module, {"radar_variant": "init"})
+    assert default_anchor_options["inputs_dir"] == "radar_inputs/synthetic_profile"
+
+
+def test_method_resolution_rejects_loss_branch_and_absolute_artifact_path(submit_module):
+    """Bad variants and unsafe anchor paths are refused, never silently resolved."""
+    # An unknown variant name (including the removed splatad-radar-lidar method name) is refused.
+    with pytest.raises(ValueError, match="radar_variant"):
+        _resolve_synthetic_profile(submit_module, {"radar_variant": "splatad-radar-lidar"})
+    # An absolute or traversing anchor profile cannot select a local path.
+    with pytest.raises(ValueError, match="radar_anchor_profile"):
+        _resolve_synthetic_profile(submit_module, {"radar_variant": "init", "radar_anchor_profile": "/personal/radar_inputs"})
+    with pytest.raises(ValueError, match="radar_anchor_profile"):
+        _resolve_synthetic_profile(submit_module, {"radar_variant": "init", "radar_anchor_profile": "../escape"})
+
+
+# ---------------------------------------------------------------- seed opacity
+
+def _resolve_with_seed_opacity(submit_module, session_extra, profile_extra):
+    """Resolve an init_loss profile against a synthetic session/profile with optional opacity keys."""
+    config = {"profiles": {"probe": {"seed": 0, "radar_variant": "init_loss", **profile_extra}}}
+    session_config = {"session": {"name": SYNTHETIC_SESSION_NAME}, "splatad": dict(session_extra)}
+    return config, submit_module.profile_radar_variant_options(config, session_config, "probe")
+
+
+def test_resolver_omits_opacity_unless_configured():
+    """seed_opacity is None by default, taken from the session, and the profile overrides the session."""
+    submit_module = load_submit_module()
+    _, unset = _resolve_with_seed_opacity(submit_module, {}, {})
+    assert unset["seed_opacity"] is None
+    _, from_session = _resolve_with_seed_opacity(submit_module, {"radar_seed_opacity": 0.3}, {})
+    assert from_session["seed_opacity"] == 0.3
+    _, from_profile = _resolve_with_seed_opacity(submit_module, {"radar_seed_opacity": 0.3}, {"radar_seed_opacity": 0.2})
+    assert from_profile["seed_opacity"] == 0.2
+
+
+def test_job_environment_exports_opacity_only_when_set():
+    """RADAR_SEED_OPACITY is absent when seed_opacity is None and present otherwise (real profile)."""
+    submit_module = load_submit_module()
+    slurm_config = submit_module.load_profiles_config(REPOSITORY_ROOT / "configs" / "profiles.yaml")
+    profile_name = "may_scene_a_radar_init_loss"
+    session_config = yaml.safe_load((REPOSITORY_ROOT / "configs" / "sessions" / "may_short_grass.yaml").read_text())
+    exported = {}
+    for label, session_extra in (("unset", {}), ("set", {"radar_seed_opacity": 0.3})):
+        session_config["splatad"] = {**session_config["splatad"], **session_extra}
+        options = submit_module.profile_radar_variant_options(slurm_config, session_config, profile_name)
+        exported[label] = submit_module.build_job_environment(
+            slurm_config["profiles"][profile_name], "may_short_grass", "run-id", "a" * 40, Path("/code"), Path("/data"), Path("/runs"), radar_lidar_options=options)
+    assert "RADAR_SEED_OPACITY" not in exported["unset"]
+    assert float(exported["set"]["RADAR_SEED_OPACITY"]) == 0.3

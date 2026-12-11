@@ -4,6 +4,8 @@ The dataparser test builds its artifact with the real builder (`build_unpainted_
 schema /2 painting helper), so the train-only attachment is checked against a verified artifact.
 """
 
+import json
+import math
 from pathlib import Path
 
 import numpy as np
@@ -20,6 +22,19 @@ def _neurad_ready() -> bool:
     except ImportError:
         return False
     return hasattr(LidarType, "OUSTER_OS0_32")
+
+
+needs_image = pytest.mark.skipif(not _neurad_ready(), reason="needs the reference image")
+
+# Synthetic stock Gaussians and seeds; only shapes and distinct values matter here.
+STOCK_ROW_COUNT = 3
+FEATURES_REST_WIDTH = 5
+FEATURES_DC_WIDTH = 3
+SEED_COUNT = 2
+SEED_COVARIANCE_VARIANCE = 0.01
+RNG_SEED = 1234
+STOCK_INIT_OPACITY_AT_APPEND = 0.3  # value of config.init_opacities when the seeds are appended
+OVERRIDE_OPACITY = 0.25
 
 
 @pytest.mark.covers("T41")
@@ -96,10 +111,7 @@ def _build_parser_fixture(tmp_path, painted: bool):
     Returns:
         (parser config kwargs, artifact rgb array or None).
     """
-    import json
-
-    from tests.unit.test_unpainted_artifact import synthetic_artifact
-    from tests.unit.test_radar_painted_artifact import make_painted
+    from tests.unit.test_radar_artifact import make_painted, synthetic_artifact
     from viking_splatad.radar_init.build import build_unpainted_artifact
 
     dataset_root, split_settings, session_config, calibration, options, _ = synthetic_artifact(tmp_path)
@@ -159,3 +171,157 @@ def test_dataparser_attaches_radar_only_to_train_and_stock_path_is_unchanged(tmp
     # A stock parser (no radar_inputs_dir) exposes no radar metadata key.
     stock_outputs = VikingHillDataParserConfig(**parser_kwargs).setup().get_dataparser_outputs("train")
     assert "radar_seeds" not in stock_outputs.metadata
+
+
+def _stock_factory():
+    """Return a stand-in stock create_gauss_param_dict that draws features_rest from the torch RNG."""
+    import torch
+
+    def create_stock(model_instance, *arguments, **keyword_arguments):
+        """Build STOCK_ROW_COUNT stock rows; features_rest is randn like stock SplatAD."""
+        return torch.nn.ParameterDict({
+            "means": torch.nn.Parameter(torch.arange(STOCK_ROW_COUNT * 3, dtype=torch.float32).reshape(-1, 3)),
+            "scales": torch.nn.Parameter(torch.zeros((STOCK_ROW_COUNT, 3))),
+            "quats": torch.nn.Parameter(torch.tensor([[1.0, 0.0, 0.0, 0.0]]).repeat(STOCK_ROW_COUNT, 1)),
+            "features_dc": torch.nn.Parameter(torch.zeros((STOCK_ROW_COUNT, FEATURES_DC_WIDTH))),
+            "features_rest": torch.nn.Parameter(torch.randn(STOCK_ROW_COUNT, FEATURES_REST_WIDTH)),
+            "opacities": torch.nn.Parameter(torch.zeros((STOCK_ROW_COUNT, 1))),
+            "id": torch.nn.Parameter(torch.zeros((STOCK_ROW_COUNT, 1)), requires_grad=False),
+        })
+
+    return create_stock
+
+
+def _seeds(with_seeds=True):
+    """Return radar_seeds metadata (or None) with SEED_COUNT painted isotropic anchors."""
+    import torch
+
+    if not with_seeds:
+        return None
+    means = torch.arange(SEED_COUNT * 3, dtype=torch.float32).reshape(-1, 3) + 50.0
+    covariances = (torch.eye(3) * SEED_COVARIANCE_VARIANCE).repeat(SEED_COUNT, 1, 1)
+    return {"means": means, "covariances": covariances,
+            "rgb": torch.full((SEED_COUNT, 3), 128, dtype=torch.uint8)}
+
+
+def _build_gaussians(monkeypatch, with_seeds=True, init_opacities=None, **config_kwargs):
+    """Run RadarInitSplatADModel.create_gauss_param_dict with stock patched; return (params, rng seeded run).
+
+    Args:
+        monkeypatch: pytest monkeypatch fixture.
+        with_seeds: Whether radar_seeds metadata exists.
+        init_opacities: Value assigned to config.init_opacities just before the call (None keeps it).
+        **config_kwargs: RadarInitSplatADModelConfig overrides.
+
+    Returns:
+        The ParameterDict created under torch.manual_seed(RNG_SEED).
+    """
+    import torch
+    from nerfstudio.models.splatad import SplatADModel
+    from viking_splatad.splatad.radar_init_model import RadarInitSplatADModel, RadarInitSplatADModelConfig
+
+    monkeypatch.setattr(SplatADModel, "create_gauss_param_dict", _stock_factory())
+    model = RadarInitSplatADModel.__new__(RadarInitSplatADModel)
+    torch.nn.Module.__init__(model)
+    model.config = RadarInitSplatADModelConfig(**config_kwargs)
+    if init_opacities is not None:
+        model.config.init_opacities = init_opacities
+    seeds = _seeds(with_seeds)
+    model.kwargs = {"metadata": {} if seeds is None else {"radar_seeds": seeds}}
+    torch.manual_seed(RNG_SEED)
+    return model.create_gauss_param_dict([], [])
+
+
+@needs_image
+def test_seed_features_rest_are_random_like_stock(monkeypatch):
+    """Seed rows equal torch.randn drawn right after stock's own draw; shape and dtype match stock."""
+    import torch
+
+    parameters = _build_gaussians(monkeypatch)
+    torch.manual_seed(RNG_SEED)
+    torch.randn(STOCK_ROW_COUNT, FEATURES_REST_WIDTH)  # stock's draw
+    expected_seed_rows = torch.randn(SEED_COUNT, FEATURES_REST_WIDTH)
+    seed_rows = parameters["features_rest"].detach()[STOCK_ROW_COUNT:]
+    assert seed_rows.shape == (SEED_COUNT, FEATURES_REST_WIDTH)
+    assert seed_rows.dtype == torch.float32
+    assert not torch.all(seed_rows == 0)
+    assert torch.equal(seed_rows, expected_seed_rows)
+
+
+@needs_image
+def test_stock_rows_identical_with_and_without_seeds(monkeypatch):
+    """Appending seeds leaves every stock row bit-identical for the same RNG seed."""
+    import torch
+
+    with_seeds = _build_gaussians(monkeypatch, with_seeds=True)
+    without_seeds = _build_gaussians(monkeypatch, with_seeds=False)
+    for name in without_seeds:
+        assert torch.equal(with_seeds[name].detach()[:STOCK_ROW_COUNT], without_seeds[name].detach())
+
+
+# ---------------------------------------------------------------- 2. opacity from stock
+
+
+@needs_image
+def test_unset_seed_opacity_follows_init_opacities_at_append_time(monkeypatch):
+    """With no override, seed opacity logits equal logit(config.init_opacities) when appended."""
+    import torch
+
+    parameters = _build_gaussians(monkeypatch, init_opacities=STOCK_INIT_OPACITY_AT_APPEND)
+    seed_logits = parameters["opacities"].detach()[STOCK_ROW_COUNT:]
+    expected_logit = math.log(STOCK_INIT_OPACITY_AT_APPEND / (1.0 - STOCK_INIT_OPACITY_AT_APPEND))
+    assert torch.allclose(seed_logits, torch.full_like(seed_logits, expected_logit))
+
+
+@needs_image
+def test_override_wins_over_init_opacities(monkeypatch):
+    """An explicit radar_seed_opacity is used instead of init_opacities."""
+    import torch
+
+    parameters = _build_gaussians(monkeypatch, init_opacities=STOCK_INIT_OPACITY_AT_APPEND,
+                                  radar_seed_opacity=OVERRIDE_OPACITY)
+    seed_logits = parameters["opacities"].detach()[STOCK_ROW_COUNT:]
+    expected_logit = math.log(OVERRIDE_OPACITY / (1.0 - OVERRIDE_OPACITY))
+    assert torch.allclose(seed_logits, torch.full_like(seed_logits, expected_logit))
+
+
+@needs_image
+def test_seed_opacity_default_is_none_and_validated_only_when_set():
+    """None is accepted; a set value must lie strictly in (0, 1)."""
+    from viking_splatad.splatad.radar_init_model import RadarInitSplatADModelConfig
+
+    assert RadarInitSplatADModelConfig().radar_seed_opacity is None
+    for invalid_value in (0.0, 1.0, -0.1, 1.5):
+        with pytest.raises(ValueError):
+            RadarInitSplatADModelConfig(radar_seed_opacity=invalid_value)
+
+
+@needs_image
+def test_stock_gaussian_hash_covers_only_stock_rows(monkeypatch, tmp_path):
+    """stock_gaussian_sha256 equals the hash of the stock rows; gaussian_sha256 still covers all rows."""
+    import torch
+    from nerfstudio.models.splatad import SplatADModel
+    from viking_splatad.splatad.radar_init_lidar_model import (
+        RadarInitLidarSplatADModel, RadarInitLidarSplatADModelConfig)
+    from viking_splatad.splatad.radar_lidar_model import gaussian_parameter_fingerprint
+
+    diagnostics_path = tmp_path / "diagnostics.jsonl"
+    stock_parameters = _stock_factory()(None)
+    monkeypatch.setattr(SplatADModel, "create_gauss_param_dict", lambda model_instance, *a, **k: stock_parameters)
+
+    def stock_populate_modules(model_instance):
+        """Stand-in for stock setup: only the Gaussian parameters."""
+        model_instance.device_indicator_param = torch.nn.Parameter(torch.empty(0))
+        model_instance.gauss_params = model_instance.create_gauss_param_dict([], [])
+
+    monkeypatch.setattr(SplatADModel, "populate_modules", stock_populate_modules)
+    model = RadarInitLidarSplatADModel.__new__(RadarInitLidarSplatADModel)
+    torch.nn.Module.__init__(model)
+    model.config = RadarInitLidarSplatADModelConfig(radar_lidar_diagnostics_path=diagnostics_path)
+    model.kwargs = {"metadata": {"radar_seeds": _seeds()}}
+    model.populate_modules()
+    record = next(json.loads(line) for line in diagnostics_path.read_text().splitlines()
+                  if json.loads(line)["event"] == "stock_initialization")
+    assert record["stock_gaussian_sha256"] == gaussian_parameter_fingerprint(stock_parameters)
+    assert record["gaussian_sha256"] == gaussian_parameter_fingerprint(model.gauss_params)
+    assert record["gaussian_sha256"] != record["stock_gaussian_sha256"]

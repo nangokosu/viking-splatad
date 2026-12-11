@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from tests.unit.test_block_split import _neurad_ready
-from tests.unit.test_eval_split_whole_blocks import (
+from tests.unit.test_block_cores import (
     SYNTHETIC_BLOCK_COUNT,
     SYNTHETIC_CORE_FRACTION,
     SYNTHETIC_TRAIN_FRACTION,

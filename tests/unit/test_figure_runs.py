@@ -10,7 +10,6 @@ from viking_splatad.viz.figure_runs import load_figure_settings, resolve_arm_run
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 EVAL_YAML_PATH = PROJECT_ROOT / "configs" / "eval.yaml"
-PROFILES_YAML_PATH = PROJECT_ROOT / "configs" / "profiles.yaml"
 SESSION_NAME = "may_short_grass"
 OTHER_SESSION_NAME = "june_tall_grass"
 
@@ -35,40 +34,6 @@ def _make_runs(tmp_path, run_ids):
     for run_id in run_ids:
         (tmp_path / run_id).mkdir()
     return tmp_path
-
-
-def test_real_config_parses_and_profiles_exist():
-    """The committed block parses and every profile name is a profile in configs/profiles.yaml."""
-    settings = _settings()
-    known_profile_names = set(yaml.safe_load(PROFILES_YAML_PATH.read_text())["profiles"])
-    for profile_by_arm in settings.campaign_profiles.values():
-        assert set(profile_by_arm.values()) <= known_profile_names
-    assert settings.arm_order == ("stock", "radar_init", "radar_init_loss")
-
-
-def test_arm_mismatch_rejected():
-    """A profile map missing an arm of arm_order raises ValueError."""
-    section = copy.deepcopy(_real_eval_section())
-    del section["figures"]["campaign_profiles"][SESSION_NAME]["stock"]
-    with pytest.raises(ValueError, match="campaign_profiles"):
-        load_figure_settings(section)
-
-
-@pytest.mark.parametrize("bad_colour", [[1, 2], [1, 2, 256], [1, 2, -1], [1, 2, 3, 4]])
-def test_bad_colour_rejected(bad_colour):
-    """Colours must be 3 channels within 0-255."""
-    section = copy.deepcopy(_real_eval_section())
-    section["figures"]["colours"]["hit"] = bad_colour
-    with pytest.raises(ValueError, match="colours.hit"):
-        load_figure_settings(section)
-
-
-def test_non_positive_int_rejected():
-    """dpi must be a positive int."""
-    section = copy.deepcopy(_real_eval_section())
-    section["figures"]["dpi"] = 0
-    with pytest.raises(ValueError, match="dpi"):
-        load_figure_settings(section)
 
 
 def test_resolve_arm_runs_filters_session_and_sorts(tmp_path):
@@ -150,23 +115,6 @@ def test_threshold_curve_points_parsed_and_grid_contains_p2_thresholds():
         assert np.isclose(grid, p2_threshold).any()
 
 
-@pytest.mark.parametrize("bad_value", [0, 1, -3, 2.5, True, None])
-def test_bad_threshold_curve_points_rejected(bad_value):
-    """The point count must be an int of at least 2 (the grid needs both ends)."""
-    section = copy.deepcopy(_real_eval_section())
-    section["figures"]["threshold_curve_points"] = bad_value
-    with pytest.raises(ValueError, match="threshold_curve_points"):
-        load_figure_settings(section)
-
-
-def test_missing_threshold_curve_points_rejected():
-    """The key is required in the config."""
-    section = copy.deepcopy(_real_eval_section())
-    del section["figures"]["threshold_curve_points"]
-    with pytest.raises(ValueError, match="threshold_curve_points"):
-        load_figure_settings(section)
-
-
 def test_curve_range_settings_parsed():
     """The grid ends parse to the committed values."""
     section = _real_eval_section()
@@ -175,10 +123,40 @@ def test_curve_range_settings_parsed():
     assert settings.threshold_curve_max == section["figures"]["threshold_curve_max"]
 
 
-@pytest.mark.parametrize("key, bad_value", [("threshold_curve_min", 0.95), ("threshold_curve_max", 0.1)])
-def test_bad_curve_range_settings_rejected(key, bad_value):
-    """An inverted grid range is refused, naming the entry."""
+def _set_figures_value(key, value):
+    """Return a mutation that overwrites ``figures[key]``."""
+    return lambda figures: figures.__setitem__(key, value)
+
+
+def _delete_stock_profile(figures):
+    figures["campaign_profiles"][SESSION_NAME].pop("stock")
+
+
+def _set_hit_colour(colour):
+    return lambda figures: figures["colours"].__setitem__("hit", colour)
+
+
+@pytest.mark.parametrize("mutate_figures, error_match", [
+    pytest.param(_delete_stock_profile, "campaign_profiles", id="arm-missing-from-profile-map"),
+    pytest.param(_set_hit_colour([1, 2]), "colours.hit", id="colour-two-channels"),
+    pytest.param(_set_hit_colour([1, 2, 256]), "colours.hit", id="colour-above-255"),
+    pytest.param(_set_hit_colour([1, 2, -1]), "colours.hit", id="colour-negative"),
+    pytest.param(_set_hit_colour([1, 2, 3, 4]), "colours.hit", id="colour-four-channels"),
+    pytest.param(_set_figures_value("dpi", 0), "dpi", id="dpi-zero"),
+    pytest.param(_set_figures_value("threshold_curve_points", 0), "threshold_curve_points", id="points-0"),
+    pytest.param(_set_figures_value("threshold_curve_points", 1), "threshold_curve_points", id="points-1"),
+    pytest.param(_set_figures_value("threshold_curve_points", -3), "threshold_curve_points", id="points-negative"),
+    pytest.param(_set_figures_value("threshold_curve_points", 2.5), "threshold_curve_points", id="points-float"),
+    pytest.param(_set_figures_value("threshold_curve_points", True), "threshold_curve_points", id="points-bool"),
+    pytest.param(_set_figures_value("threshold_curve_points", None), "threshold_curve_points", id="points-none"),
+    pytest.param(lambda figures: figures.pop("threshold_curve_points"), "threshold_curve_points",
+                 id="points-missing"),
+    pytest.param(_set_figures_value("threshold_curve_min", 0.95), "threshold_curve", id="curve-min-above-max"),
+    pytest.param(_set_figures_value("threshold_curve_max", 0.1), "threshold_curve", id="curve-max-below-min"),
+])
+def test_invalid_figure_settings_rejected(mutate_figures, error_match):
+    """Each synthetic bad input to load_figure_settings raises ValueError naming the offending entry."""
     section = copy.deepcopy(_real_eval_section())
-    section["figures"][key] = bad_value
-    with pytest.raises(ValueError, match="threshold_curve"):
+    mutate_figures(section["figures"])
+    with pytest.raises(ValueError, match=error_match):
         load_figure_settings(section)

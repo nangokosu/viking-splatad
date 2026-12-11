@@ -44,9 +44,10 @@ from tests.integration.test_pipeline_synthetic import (
     synthetic_image,
     write_chunk,
 )
+from viking_splatad.contract.splatad_contract import validate_dataset
+from viking_splatad.dataset.writer import read_dataset
 from viking_splatad.pipeline.bag_to_dataset import run_pipeline
 from viking_splatad.pipeline.derived import DERIVED_FILE_NAME
-from viking_splatad.dataset.writer import read_dataset
 
 # Radar field order of the synthetic message (see build_radar_message), restated here so the
 # expected sidecar is selected by NAME from the source layout, independently of the pipeline.
@@ -245,6 +246,7 @@ def test_raw_own_deskew_reproduces_analytic_sweep_start_points(tmp_path):
     output_dir = config["session"]["output_dir"]
     derived = json.loads((output_dir / DERIVED_FILE_NAME).read_text())
     expected = analytic_lidar_rows(derived["min_lidar_dist"], independent_intensity_scale())
+    assert validate_dataset(output_dir).passed
     frames = read_dataset(output_dir).streams["ouster"].frames
     assert len(frames) > 0
     for sweep in frames:

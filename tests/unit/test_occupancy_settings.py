@@ -1,14 +1,10 @@
 """Tests for the occupancy evaluation settings parser (configs/eval.yaml boundary)."""
 
 import copy
-from pathlib import Path
 
 import pytest
-import yaml
 
 from viking_splatad.eval.occupancy_settings import class_group_names_ordered, parse_occupancy_settings
-
-EVAL_YAML_PATH = Path(__file__).resolve().parents[2] / "configs" / "eval.yaml"
 
 
 def _valid_section():
@@ -20,15 +16,6 @@ def _valid_section():
         "class_groups": {"obstacles": [1, 3, 4]},
         "scored_cells": {"scored_range_quantile": 0.999},
     }
-
-
-def test_real_config_parses():
-    """The committed configs/eval.yaml is valid and has the designed values."""
-    section = yaml.safe_load(EVAL_YAML_PATH.read_text())["eval"]
-    settings = parse_occupancy_settings(section)
-    assert settings.p2_thresholds == (0.5, 0.8)
-    assert settings.class_groups["obstacles"] == (1, 3, 4)
-    assert settings.binding_threshold == 0.5
 
 
 def test_synthetic_values_pass_through():

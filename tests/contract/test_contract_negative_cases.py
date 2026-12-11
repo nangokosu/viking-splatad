@@ -3,7 +3,6 @@
 Every case builds a valid in-memory dataset, injects ONE fault, runs every entry of
 ``CONTRACT_CHECKS`` (so an unexpected second failure or an exception is also caught) and compares
 the failed check names with an expected list written by hand from the contract's documented rules.
-Cases where the implementation is believed to be wrong live in ``test_contract_suspected_bugs.py``.
 """
 
 import copy
@@ -89,6 +88,26 @@ def set_point_time(value):
 def set_channel(value):
     """Injector: first point's channel becomes ``value``."""
     return lambda dataset: lidar_frame(dataset).__setitem__((0, splatad_contract.CHANNEL_COLUMN), value)
+
+
+def set_lidar_xyz(axis_column, value):
+    """Injector: first point's x (0), y (1) or z (2) coordinate becomes ``value``."""
+    return lambda dataset: lidar_frame(dataset).__setitem__((0, axis_column), value)
+
+
+def scale_rotation(dataset):
+    """Pose fault: lidar rotation block scaled by 2 (not orthonormal)."""
+    dataset.streams[LIDAR_NAME].poses_world_sensor[2, :3, :3] *= 2.0
+
+
+def reflect_rotation(dataset):
+    """Pose fault: lidar rotation is a reflection (det = -1)."""
+    dataset.streams[LIDAR_NAME].poses_world_sensor[2, :3, :3] = np.diag([1.0, 1.0, -1.0])
+
+
+def shear_rotation(dataset):
+    """Pose fault: lidar rotation block sheared (columns not orthogonal)."""
+    dataset.streams[LIDAR_NAME].poses_world_sensor[2, 0, 1] = 0.5
 
 
 def set_resolution_for_bins(bin_count):
@@ -191,9 +210,13 @@ NEGATIVE_CASES = [
     ("intensity_inf", set_intensity(np.inf), ["lidar_intensity_range"]),
     ("intensity_minus_inf", set_intensity(-np.inf), ["lidar_intensity_range"]),
     ("intensity_negative", set_intensity(-0.01), ["lidar_intensity_range"]),
+    ("intensity_above_one", set_intensity(1.5), ["lidar_intensity_range"]),
     # --- per-point time: abs, inf; negative beyond one period ---------------------------------------------
     ("point_time_negative_beyond_period", lambda dataset: set_point_time(
         np.float32(-3.0 * dataset.lidar.sweep_period))(dataset), ["lidar_point_time_range"]),
+    ("point_time_nan", set_point_time(np.nan), ["lidar_point_time_range"]),
+    ("point_time_ten_periods", lambda dataset: set_point_time(
+        np.float32(10.0 * dataset.lidar.sweep_period))(dataset), ["lidar_point_time_range"]),
     ("point_time_positive_inf", set_point_time(np.inf), ["lidar_point_time_range"]),
     ("point_time_negative_inf", set_point_time(-np.inf), ["lidar_point_time_range"]),
     ("point_time_one_ulp_above_period", lambda dataset: set_point_time(
@@ -228,6 +251,7 @@ NEGATIVE_CASES = [
     ("world_up_tilted", set_world_up([0.1, 0.0, 1.0]), ["world_up_is_z"]),
     ("world_up_not_unit", set_world_up([0.0, 0.0, 2.0]), ["world_up_is_z"]),
     ("world_up_x", set_world_up([1.0, 0.0, 0.0]), ["world_up_is_z"]),
+    ("world_up_y", set_world_up([0.0, 1.0, 0.0]), ["world_up_is_z"]),
     # --- pose times ------------------------------------------------------------------------------------
     ("times_float32", set_lidar_times(lambda times: times.astype(np.float32)), ["times_strictly_increasing"]),
     ("times_nan", set_lidar_times(lambda times: np.where(np.arange(times.size) == 4, np.nan, times)),
@@ -240,6 +264,11 @@ NEGATIVE_CASES = [
     ("times_inf_last", set_lidar_times(lambda times: np.where(np.arange(times.size) == times.size - 1, np.inf, times)),
      ["times_strictly_increasing"]),
     ("times_int64", set_lidar_times(lambda times: times.astype(np.int64)), ["times_strictly_increasing"]),
+    ("times_repeated_timestamp", set_lidar_times(lambda times: np.where(np.arange(times.size) == 3, times[2], times)),
+     ["times_strictly_increasing"]),
+    # --- frame indices: a skipped index breaks contiguity --------------------------------------------------
+    ("frame_index_gap", lambda dataset: dataset.streams[CAMERA_NAME].frame_indices.__setitem__(
+        slice(4, None), dataset.streams[CAMERA_NAME].frame_indices[4:] + 1), ["sensor_index_contiguity"]),
     # --- poses ---------------------------------------------------------------------------------------
     ("poses_single_pose", lambda dataset: (setattr(dataset.streams[CAMERA_NAME], "poses_world_sensor",
                                                   dataset.streams[CAMERA_NAME].poses_world_sensor[:1]),
@@ -249,6 +278,12 @@ NEGATIVE_CASES = [
     ("poses_3x4_shape", poses_shape_3x4, ["poses_finite_and_count"]),
     ("poses_last_row_not_rigid", poses_bad_last_row, ["poses_finite_and_count"]),
     ("poses_inf", poses_inf, ["poses_finite_and_count"]),
+    ("poses_nan", lambda dataset: dataset.streams[CAMERA_NAME].poses_world_sensor.__setitem__((2, 0, 3), np.nan),
+     ["poses_finite_and_count"]),
+    # A rotation block outside SO(3) is not a rigid pose.
+    ("poses_rotation_scaled", scale_rotation, ["poses_finite_and_count"]),
+    ("poses_rotation_reflection", reflect_rotation, ["poses_finite_and_count"]),
+    ("poses_rotation_sheared", shear_rotation, ["poses_finite_and_count"]),
     ("poses_overflow_in_float32", poses_float32_overflow, ["poses_finite_and_count"]),
     # --- declared sizes: zero / negative fail both the size check and the image match; bool only the size ---
     ("width_zero", set_camera_size(0, 24), SIZE_CHECKS),
@@ -258,6 +293,8 @@ NEGATIVE_CASES = [
     ("height_bool_true", set_camera_size(32, True), ["intrinsics_integer_size"]),
     ("height_float", set_camera_size(32, 24.0), ["intrinsics_integer_size"]),
     ("height_mismatch_only", set_camera_size(32, 25), ["image_shape_matches"]),
+    ("width_fractional", set_camera_size(32.5, 24), ["intrinsics_integer_size"]),
+    ("width_mismatch_only", set_camera_size(40, 24), ["image_shape_matches"]),
     # --- distortion: k4 non-zero with exactly 4 entries (the shortest vector that contains k4) -----------------
     ("distortion_length_4_with_k4", k4_distortion_of_length(4), ["distortion_k4_zero"]),
     ("distortion_full_with_tiny_k4", lambda dataset: dataset.cameras[CAMERA_NAME].distortion.__setitem__(3, 1e-12),
@@ -268,8 +305,16 @@ NEGATIVE_CASES = [
     ("lidar_seven_columns", lambda dataset: dataset.streams[LIDAR_NAME].frames.__setitem__(
         0, np.column_stack([lidar_frame(dataset), np.zeros(len(lidar_frame(dataset)), np.float32)])),
      ["lidar_array_format"]),
+    # A sweep with fewer columns fails the format check alone; later checks must not crash on column 4.
+    ("lidar_four_columns", lambda dataset: dataset.streams[LIDAR_NAME].frames.__setitem__(
+        0, lidar_frame(dataset)[:, :4].copy()), ["lidar_array_format"]),
+    # A non-finite x/y/z coordinate fails the format check (no other column check reads xyz).
+    *[(f"lidar_xyz_{label}_column_{axis_column}", set_lidar_xyz(axis_column, bad_value), ["lidar_array_format"])
+      for label, bad_value in (("nan", np.nan), ("inf", np.inf), ("minus_inf", -np.inf))
+      for axis_column in range(3)],
     # --- splits -------------------------------------------------------------------------------------------
     ("train_fraction_zero", eval_split_one_frame, ["splits_non_empty"]),
+    ("train_fraction_one", lambda dataset: setattr(dataset.session, "train_fraction", 1.0), ["splits_non_empty"]),
     # --- elevation mapping ---------------------------------------------------------------------------
     ("mapping_length_zero", resize_mapping(0), ["lidar_channel_in_mapping", "elevation_mapping_multiple_of_8"]),
     ("mapping_length_7", resize_mapping(7), ["lidar_channel_in_mapping", "elevation_mapping_multiple_of_8"]),
@@ -366,6 +411,31 @@ def test_single_fault_fails_exactly_the_expected_checks(case_name, injector, exp
     dataset = build_synthetic_dataset()
     injector(dataset)
     assert failed_names(dataset) == expected
+
+
+# One row per contract check (the faults the on-disk validation was originally run on): the corrupted dataset is
+# written and read back, so the writer/reader serialisation of the bad value is exercised too.
+ROUND_TRIP_CASE_NAMES = [
+    "poses_nan", "width_fractional", "width_mismatch_only", "distortion_full_with_tiny_k4",
+    "times_repeated_timestamp", "frame_index_gap", "lidar_sweep_float64", "intensity_above_one",
+    "point_time_ten_periods", "channel_one_past_mapping", "mapping_length_9", "azimuth_bins_fractional",
+    "train_fraction_one", "world_up_y",
+]
+ROUND_TRIP_CASES = [case for case in NEGATIVE_CASES if case[0] in ROUND_TRIP_CASE_NAMES]
+
+
+def test_round_trip_rows_exist_for_every_name():
+    """A renamed or removed NEGATIVE_CASES row cannot silently shrink the on-disk round-trip coverage."""
+    assert sorted(case[0] for case in ROUND_TRIP_CASES) == sorted(ROUND_TRIP_CASE_NAMES)
+
+
+@pytest.mark.parametrize("case_name, injector, expected", ROUND_TRIP_CASES, ids=[case[0] for case in ROUND_TRIP_CASES])
+def test_single_fault_fails_the_expected_checks_after_a_disk_round_trip(tmp_path, case_name, injector, expected):
+    """The corrupted dataset written by the writer and validated from disk fails exactly the listed checks."""
+    dataset = build_synthetic_dataset()
+    injector(dataset)
+    write_dataset(tmp_path, dataset)
+    assert validate_dataset(tmp_path).failed_check_names() == expected
 
 
 @pytest.mark.parametrize("case_name, injector, expected", SIDECAR_CASES, ids=[case[0] for case in SIDECAR_CASES])
@@ -505,7 +575,7 @@ def truncate_a_lidar_frame(root):
 
 
 LOADABILITY_FAULTS = [
-    delete_manifest, delete_poses, delete_lidar_directory,
+    delete_manifest, truncate_poses, delete_poses, delete_lidar_directory,
     break_manifest_json, drop_manifest_key, truncate_a_lidar_frame,
 ]
 
@@ -539,9 +609,14 @@ def test_missing_lidar_frame_file_fails_a_check_without_raising(tmp_path):
     assert "sensor_index_contiguity" in report.failed_check_names()
 
 
-def test_valid_dataset_round_trip_still_passes(tmp_path):
-    """Control for the loadability arms: the untouched written dataset passes everything."""
-    assert validate_dataset(write_valid(tmp_path)).passed
+def test_empty_sweep_is_a_reported_failure_not_an_exception(tmp_path):
+    """A sweep with zero points yields a failing report through validate_dataset, never an exception."""
+    dataset = build_synthetic_dataset()
+    dataset.streams[LIDAR_NAME].frames[0] = np.zeros((0, 6), dtype=np.float32)
+    write_dataset(tmp_path, dataset)
+    report = validate_dataset(tmp_path)
+    assert not report.passed
+    assert "lidar_array_format" in report.failed_check_names()
 
 
 # ----------------------------------------------- meta-test -------------------------------------------------
@@ -558,8 +633,6 @@ def test_every_contract_check_has_a_negative_case_in_this_file():
     targeted = set()
     for _, _, expected in NEGATIVE_CASES + SIDECAR_CASES:
         targeted.update(expected)
-    assert targeted >= ALL_CHECK_NAMES - {"sensor_index_contiguity"}
-    # Index contiguity has no in-memory injector above; the second-stream cases cover it.
-    assert any(case[2] == "sensor_index_contiguity" for case in second_stream_cases())
+    assert targeted >= ALL_CHECK_NAMES
     # Every check is covered by the table for the sidecar fixture's own check as well.
     assert len(splatad_contract.CONTRACT_CHECKS) == len(ALL_CHECK_NAMES)

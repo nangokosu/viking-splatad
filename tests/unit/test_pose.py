@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
+from tests.unit.random_transforms import RANDOM_SEED, random_pose, random_rotation
 from viking_splatad.extract.pose import (
     TfEdge,
     Trajectory,
@@ -46,18 +47,6 @@ def test_interpolation_matches_analytic_pose():
         assert np.linalg.det(rotation) == pytest.approx(1.0)
 
 
-@pytest.mark.covers("T3")
-def test_out_of_range_raises_unless_extrapolation_allowed():
-    """Queries outside the span raise; with allow_extrapolation they clamp to the end pose."""
-    trajectory = build_trajectory()
-    with pytest.raises(ValueError):
-        interpolate_pose_se3(trajectory, np.array([-0.1]))
-    with pytest.raises(ValueError):
-        interpolate_pose_se3(trajectory, np.array([4.1]))
-    clamped = interpolate_pose_se3(trajectory, np.array([10.0]), allow_extrapolation=True)
-    np.testing.assert_allclose(clamped[0], analytic_pose(4.0), atol=1e-9)
-
-
 @pytest.mark.covers("T4")
 def test_tf_chain_composes_to_expected_matrix():
     """world->base (translate + yaw 90deg) then base->cam (translate), plus an inverted edge."""
@@ -87,3 +76,119 @@ def test_tilted_world_is_flagged_and_level_world_passes():
         check_world_z_up(mean_up, tolerance_radians=np.deg2rad(5.0))
     level = mean_up_vector_from_orientations(np.tile([0.0, 0.0, 0.0, 1.0], (3, 1)))
     assert check_world_z_up(level, tolerance_radians=1e-6) == pytest.approx(0.0)
+
+
+@pytest.mark.covers("T3")
+def test_interpolation_nonuniform_spacing_piecewise_path_and_knots():
+    """Unequal knot gaps and per-segment rates: expected from np.interp on angle and position."""
+    rng = np.random.default_rng(RANDOM_SEED + 4)
+    spin_axis = rng.normal(size=3)
+    spin_axis /= np.linalg.norm(spin_axis)
+    start_rotation = random_rotation(rng)
+    knot_times = np.array([0.0, 0.5, 2.0, 2.2, 5.0])  # gaps 0.5, 1.5, 0.2, 2.8
+    # Piecewise path: angle and position change at different rates on each segment
+    # (accelerating then reversing), so index-based or global-linear interpolation is wrong.
+    knot_angles = np.array([0.0, 0.1, 0.9, 0.5, 1.2])
+    knot_positions = rng.uniform(-3, 3, size=(5, 3))
+    quaternions = np.stack([
+        (start_rotation * Rotation.from_rotvec(spin_axis * angle)).as_quat() for angle in knot_angles
+    ])
+    trajectory = Trajectory(knot_times, knot_positions, quaternions)
+    query_times = np.array([0.0, 0.2, 0.5, 1.0, 1.9, 2.0, 2.1, 2.2, 3.5, 4.99, 5.0])
+    poses = interpolate_pose_se3(trajectory, query_times)
+    for pose_index, query_time in enumerate(query_times):
+        # np.interp is the independent piecewise-linear reference for angle and position.
+        angle = np.interp(query_time, knot_times, knot_angles)
+        position = np.array([np.interp(query_time, knot_times, knot_positions[:, axis]) for axis in range(3)])
+        expected_rotation = (start_rotation * Rotation.from_rotvec(spin_axis * angle)).as_matrix()
+        np.testing.assert_allclose(poses[pose_index, :3, :3], expected_rotation, atol=1e-9)
+        np.testing.assert_allclose(poses[pose_index, :3, 3], position, atol=1e-9)
+    # Exact-knot queries reproduce the keyframes bit-for-bit within rounding.
+    knot_poses = interpolate_pose_se3(trajectory, knot_times)
+    np.testing.assert_allclose(knot_poses[:, :3, 3], knot_positions, atol=1e-12)
+    np.testing.assert_allclose(
+        knot_poses[:, :3, :3], Rotation.from_quat(quaternions).as_matrix(), atol=1e-9
+    )
+
+
+@pytest.mark.covers("T3")
+def test_interpolation_range_boundaries_and_clamping():
+    """First and last knot are in range; just outside raises; extrapolation clamps to the end poses."""
+    rng = np.random.default_rng(RANDOM_SEED + 5)
+    knot_times = np.array([1.0, 1.5, 4.0])
+    knot_positions = rng.uniform(-3, 3, size=(3, 3))
+    quaternions = Rotation.from_rotvec(rng.normal(size=(3, 3)) * 0.3).as_quat()
+    trajectory = Trajectory(knot_times, knot_positions, quaternions)
+    interpolate_pose_se3(trajectory, np.array([knot_times[0], knot_times[-1]]))  # must not raise
+    for outside in (np.nextafter(knot_times[0], -np.inf), np.nextafter(knot_times[-1], np.inf)):
+        with pytest.raises(ValueError):
+            interpolate_pose_se3(trajectory, np.array([outside]))
+    clamped = interpolate_pose_se3(trajectory, np.array([-100.0, 100.0]), allow_extrapolation=True)
+    np.testing.assert_allclose(clamped[0, :3, 3], knot_positions[0], atol=1e-12)
+    np.testing.assert_allclose(clamped[1, :3, 3], knot_positions[-1], atol=1e-12)
+    np.testing.assert_allclose(clamped[0, :3, :3], Rotation.from_quat(quaternions[0]).as_matrix(), atol=1e-9)
+    np.testing.assert_allclose(clamped[1, :3, :3], Rotation.from_quat(quaternions[-1]).as_matrix(), atol=1e-9)
+
+
+@pytest.mark.covers("T4")
+def test_tf_chain_with_inverted_edge_differs_from_forward_edge_random_rotations():
+    """[A, inv(B)] with A != B and rotated edges equals A @ inv(B); inv via general np.linalg.inv."""
+    rng = np.random.default_rng(RANDOM_SEED + 6)
+    rotation_a, translation_a, matrix_a = random_pose(rng)
+    rotation_b, translation_b, matrix_b = random_pose(rng)
+    rotation_c, translation_c, matrix_c = random_pose(rng)
+    edge_a = TfEdge(translation_a, Rotation.from_matrix(rotation_a).as_quat())
+    edge_b_inverted = TfEdge(translation_b, Rotation.from_matrix(rotation_b).as_quat(), invert=True)
+    edge_c = TfEdge(translation_c, Rotation.from_matrix(rotation_c).as_quat())
+    np.testing.assert_allclose(compose_tf_chain([edge_a, edge_b_inverted]), matrix_a @ np.linalg.inv(matrix_b), atol=1e-9)
+    # Three edges with an inverted middle edge: pins left-to-right (root first) order.
+    np.testing.assert_allclose(
+        compose_tf_chain([edge_a, edge_b_inverted, edge_c]),
+        matrix_a @ np.linalg.inv(matrix_b) @ matrix_c,
+        atol=1e-9,
+    )
+    # Reordering gives a different matrix, so the assertion above can tell the order.
+    assert not np.allclose(matrix_a @ np.linalg.inv(matrix_b), np.linalg.inv(matrix_b) @ matrix_a, atol=1e-3)
+    # Empty chain is identity.
+    np.testing.assert_allclose(compose_tf_chain([]), np.eye(4), atol=0)
+
+
+@pytest.mark.covers("T4")
+def test_mean_up_vector_over_distinct_orientations_is_normalised_mean():
+    """Rolls about x and pitches about y give known up vectors; the mean is renormalised."""
+    roll_angles = np.deg2rad([10.0, -30.0])
+    pitch_angles = np.deg2rad([40.0, 5.0])
+    quaternions = np.concatenate([
+        Rotation.from_euler("x", roll_angles).as_quat(),
+        Rotation.from_euler("y", pitch_angles).as_quat(),
+    ])
+    # First principles: roll a about x maps z to (0, -sin a, cos a); pitch b about y to (sin b, 0, cos b).
+    up_vectors = np.concatenate([
+        np.stack([np.zeros(2), -np.sin(roll_angles), np.cos(roll_angles)], axis=1),
+        np.stack([np.sin(pitch_angles), np.zeros(2), np.cos(pitch_angles)], axis=1),
+    ])
+    raw_mean = up_vectors.mean(axis=0)
+    mean_up = mean_up_vector_from_orientations(quaternions)
+    np.testing.assert_allclose(mean_up, raw_mean / np.linalg.norm(raw_mean), atol=1e-12)
+    assert np.linalg.norm(mean_up) == pytest.approx(1.0)
+    # Non-default body axis: body +x under yaw a about z is (cos a, sin a, 0).
+    yaw_angles = np.deg2rad([0.0, 90.0])
+    mean_x = mean_up_vector_from_orientations(
+        Rotation.from_euler("z", yaw_angles).as_quat(), body_up_axis=(1.0, 0.0, 0.0)
+    )
+    np.testing.assert_allclose(mean_x, np.array([1.0, 1.0, 0.0]) / np.sqrt(2.0), atol=1e-12)
+
+
+@pytest.mark.covers("T4")
+def test_check_world_z_up_normalises_input_and_tolerance_boundary():
+    """Scaled input has the same tilt; tolerance just below the tilt raises, just above passes."""
+    tilt = np.deg2rad(12.0)
+    direction = np.array([np.sin(tilt) * np.cos(0.4), np.sin(tilt) * np.sin(0.4), np.cos(tilt)])
+    # A non-unit vector (norm 5) must give the same tilt as the unit one.
+    assert check_world_z_up(5.0 * direction, tolerance_radians=tilt + 1e-6) == pytest.approx(tilt, abs=1e-12)
+    with pytest.raises(ValueError):
+        check_world_z_up(5.0 * direction, tolerance_radians=tilt - 1e-6)
+    # An upside-down vector is a tilt of pi, not 0 (no abs() on the dot product).
+    with pytest.raises(ValueError):
+        check_world_z_up(np.array([0.0, 0.0, -2.0]), tolerance_radians=3.0)
+    assert check_world_z_up(np.array([0.0, 0.0, 3.0]), tolerance_radians=1e-9) == pytest.approx(0.0)

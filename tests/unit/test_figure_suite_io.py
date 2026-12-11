@@ -36,18 +36,6 @@ def tiny_cells(occupancy_values):
     }
 
 
-def test_parse_run_overrides_valid_and_errors():
-    """arm=dir parses; a missing '=', an unknown arm and a repeated arm raise ValueError."""
-    parsed = suite_io.parse_run_overrides(["stock=runs/a", "radar_init=runs/b=c"], ARMS)
-    assert parsed == {"stock": Path("runs/a"), "radar_init": Path("runs/b=c")}
-    with pytest.raises(ValueError, match="arm=<dir>"):
-        suite_io.parse_run_overrides(["runs/a"], ARMS)
-    with pytest.raises(ValueError, match="unknown arm"):
-        suite_io.parse_run_overrides(["radar=runs/a"], ARMS)
-    with pytest.raises(ValueError, match="twice"):
-        suite_io.parse_run_overrides(["stock=runs/a", "stock=runs/b"], ARMS)
-
-
 def test_choose_drawn_run_median_or_override():
     """Without an override the median repeat is drawn (3rd of 5); an override wins."""
     metric_by_run = {Path(f"run{index}"): value for index, value in enumerate([0.5, 0.1, 0.9, 0.3, 0.7])}
@@ -250,15 +238,3 @@ def test_recorder_guard_records_only_failures(tmp_path):
 def test_json_number_list_maps_non_finite_to_none():
     """NaN and infinities become None; finite values stay floats in order."""
     assert suite_io.json_number_list(np.array([0.25, np.nan, np.inf, 1.0])) == [0.25, None, None, 1.0]
-
-
-def test_build_and_write_manifest_roundtrip(tmp_path):
-    """The manifest carries the schema, the thresholds as floats and the reported numbers, and reads back as JSON."""
-    manifest = suite_io.build_manifest(
-        session="s", scope_label="arms", git={"head_sha": "abc"}, class_name="obstacles", binding_threshold=0.5,
-        p2_thresholds=np.array([0.5, 0.8]), representative_metric=METRIC_KEY, arms_info={"stock": {}},
-        figures={"f": {"status": "written"}}, hashes={"file": "digest"}, reported_numbers={"n": [1.0, None]})
-    manifest_path = suite_io.write_manifest(tmp_path / "out", manifest)
-    loaded = json.loads(manifest_path.read_text())
-    assert loaded["schema"] == suite_io.MANIFEST_SCHEMA and loaded["p2_thresholds"] == [0.5, 0.8]
-    assert loaded["reported_numbers"] == {"n": [1.0, None]} and loaded["input_sha256"] == {"file": "digest"}

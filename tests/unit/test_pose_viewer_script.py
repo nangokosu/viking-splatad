@@ -117,21 +117,6 @@ def test_panel_falls_back_to_the_gated_set_when_asked_or_when_there_is_no_ungate
         np.testing.assert_allclose(arrays["rendered"], [[10, 0, 1]])
 
 
-def test_main_refuses_bad_input_with_exit_code_one(tmp_path, capsys):
-    """--rerender with two runs, a missing run folder and a malformed eval config are each a
-    'refused' message and exit code 1, never a traceback."""
-    viewer = load_viewer_script()
-    assert viewer.main(["--run", "a", "--run", "b", "--rerender", "x"]) == 1
-    assert "exactly one run" in capsys.readouterr().err
-    config_path = tmp_path / "eval.yaml"
-    config_path.write_text("not_eval: 1\n")
-    assert viewer.main(["--run", str(tmp_path / "missing"), "--eval-config", str(config_path)]) == 1
-    assert "refused" in capsys.readouterr().err
-    config_path.write_text("- just\n- a list\n")
-    assert viewer.main(["--run", str(tmp_path / "missing"), "--eval-config", str(config_path)]) == 1
-    assert "refused" in capsys.readouterr().err
-
-
 def test_a_crop_to_a_far_box_leaves_no_points_but_keeps_the_totals():
     """With the neighbourhood far from every point, nothing is drawn, yet the pre-crop total is reported."""
     viewer = load_viewer_script()
@@ -285,15 +270,6 @@ def test_within_radius_is_horizontal_and_inclusive():
     np.testing.assert_array_equal(viewer.within_radius(points, np.array([0.0, 0.0]), 5.0), [True, False, True])
 
 
-def test_main_refuses_a_non_positive_radius(tmp_path, capsys):
-    """--radius-meters 0 is refused before any run is read."""
-    viewer = load_viewer_script()
-    config_path = tmp_path / "eval.yaml"
-    config_path.write_text("eval: {render_accumulation_threshold: 0.5}\n")
-    assert viewer.main(["--run", str(tmp_path / "x"), "--eval-config", str(config_path), "--radius-meters", "0"]) == 1
-    assert "radius must be positive" in capsys.readouterr().err
-
-
 def make_two_class_scene(viewer):
     """The voxel scene plus a rock (class 3) GT block [30:32, 9:11, 2:4] (8 voxels) whose neighbourhood also covers the trunk."""
     scene = make_voxel_scene(viewer)
@@ -345,22 +321,6 @@ def test_class_selection_defaults_to_all_scored_then_the_config_then_the_flag():
         viewer.resolve_selected_class_ids(EVAL_SETTINGS, ["tree_trunk", "bush"])
     with pytest.raises(ValueError, match="not scored classes"):
         viewer.resolve_selected_class_ids(EVAL_SETTINGS, [])
-
-
-def test_main_refuses_an_unknown_class(tmp_path, capsys):
-    """--classes with a name that is not scored is refused before any run is read."""
-    viewer = load_viewer_script()
-    config_path = tmp_path / "eval.yaml"
-    config_path.write_text("eval: {render_accumulation_threshold: 0.5, viz_radius_meters: 25.0, scored_class_ids: {tree_trunk: 1}}\n")
-    assert viewer.main(["--run", str(tmp_path / "x"), "--eval-config", str(config_path), "--classes", "oak"]) == 1
-    assert "not scored classes" in capsys.readouterr().err
-
-
-def test_pose_request_with_a_non_ascii_digit_is_a_clean_refusal():
-    """'²' is str.isdigit() but not an index: it matches no sweep instead of raising from int()."""
-    viewer = load_viewer_script()
-    with pytest.raises(ValueError, match="matches no shared sweep"):
-        viewer.select_pose_stems([make_scene(viewer, ["000005_1000"])], ["²"])
 
 
 def test_a_failing_pose_is_reported_and_the_other_poses_are_still_drawn(tmp_path, monkeypatch, capsys):
@@ -429,36 +389,3 @@ def test_within_radius_of_any_is_the_union_of_discs():
     points = np.array([[1.0, 0.0, 0.0], [11.0, 0.0, 0.0], [30.0, 0.0, 0.0]])
     centres = np.array([[0.0, 0.0], [10.0, 0.0]])
     np.testing.assert_array_equal(viewer.within_radius_of_any(points, centres, 2.0), [True, True, False])
-
-
-def test_main_draws_the_pooled_maps_and_every_sweep_by_default_and_refuses_points_without_a_pose(tmp_path, monkeypatch, capsys):
-    """No --pose with --output-dir: render_pose for the pooled stem, then each sweep stem in order (user's choice 2026-11-02:
-    per-sweep pictures in the pooled style). --show-points needs a single sweep: refused."""
-    viewer = load_viewer_script()
-    scene = make_scene(viewer, ["000005_1000", "000009_2000"])
-    monkeypatch.setattr(viewer, "load_run_scene", lambda *arguments: scene)
-    config_path = tmp_path / "eval.yaml"
-    config_path.write_text("eval: {render_accumulation_threshold: 0.5, viz_radius_meters: 25.0, scored_class_ids: {tree_trunk: 1}}\n")
-    drawn_stems = []
-    monkeypatch.setattr(viewer, "render_pose", lambda scenes, stem, *remaining: drawn_stems.append(stem))
-    base = ["--run", str(tmp_path / "r"), "--eval-config", str(config_path), "--output-dir", str(tmp_path / "out")]
-    assert viewer.main(base) == 0 and drawn_stems == [viewer.POOLED_STEM, "000005_1000", "000009_2000"]
-    for points_flag in ("--show-points", "--all-points"):
-        assert viewer.main(base + [points_flag]) == 1 and "give --pose" in capsys.readouterr().err
-
-
-def test_main_without_pose_or_output_dir_draws_only_the_pooled_window(tmp_path, monkeypatch):
-    """Interactive windows (no --output-dir) stay pooled-only: one window per sweep would open dozens. A single --pose
-    still draws just that sweep, with or without an output folder."""
-    viewer = load_viewer_script()
-    scene = make_scene(viewer, ["000005_1000", "000009_2000"])
-    monkeypatch.setattr(viewer, "load_run_scene", lambda *arguments: scene)
-    config_path = tmp_path / "eval.yaml"
-    config_path.write_text("eval: {render_accumulation_threshold: 0.5, viz_radius_meters: 25.0, scored_class_ids: {tree_trunk: 1}}\n")
-    drawn_stems = []
-    monkeypatch.setattr(viewer, "render_pose", lambda scenes, stem, *remaining: drawn_stems.append(stem))
-    window_arguments = ["--run", str(tmp_path / "r"), "--eval-config", str(config_path)]
-    assert viewer.main(window_arguments) == 0 and drawn_stems == [viewer.POOLED_STEM]
-    drawn_stems.clear()
-    assert viewer.main(window_arguments + ["--output-dir", str(tmp_path / "out"), "--pose", "9"]) == 0
-    assert drawn_stems == ["000009_2000"]

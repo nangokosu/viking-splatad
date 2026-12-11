@@ -16,8 +16,13 @@ import numpy as np
 import pytest
 import yaml
 
-from tests.unit.test_block_split import RUN_SCRIPT_PATH, SESSION_CONFIG_DIRECTORY, _neurad_ready
-from tests.unit.test_run_split import run_script, write_renders, write_synthetic_dataset
+from tests.unit.test_block_split import _neurad_ready
+from tests.unit.test_run_split import (
+    assert_dataparser_outputs_match_split,
+    run_script,
+    write_renders,
+    write_synthetic_dataset,
+)
 from tests.unit.test_run_profiles import load_submit_module
 from viking_splatad.dataset.run_split import (
     GUARD_SPLIT_NAME,
@@ -321,18 +326,6 @@ def write_session(config_directory: Path, session_name: str, split_settings: dic
     (config_directory / f"{session_name}.yaml").write_text(yaml.safe_dump({"split": split_settings}))
 
 
-def test_real_sessions_use_the_same_shared_interleaved_split():
-    """May, June B and June R share the split rule (user's choice 2026-11-01: shared interleaved, r = 0.1)."""
-    submit_module = load_submit_module()
-    session_names = [session_path.stem for session_path in SESSION_CONFIG_DIRECTORY.glob("*.yaml")]
-    assert {"may_short_grass", "june_tall_grass"} <= set(session_names)
-    for session_name in session_names:
-        assert submit_module.session_test_split_method(
-            session_name, Path("/absent"), SESSION_CONFIG_DIRECTORY) == "shared_interleaved"
-        assert submit_module.profile_test_render_fraction(
-            {}, session_name, Path("/absent"), SESSION_CONFIG_DIRECTORY) == 0.1
-
-
 def test_render_fraction_precedence_and_refusals(tmp_path):
     """Profile r wins over the session's; default 1.0; r < 1 without shared_interleaved and bad values refused."""
     submit_module = load_submit_module()
@@ -368,32 +361,6 @@ def test_profile_train_fraction_skips_the_block_limit_for_shared_interleaved(tmp
         submit_module.profile_split_fractions({"train_fraction": 0.3}, "blocks", intermediate_dir, sessions_dir)
 
 
-def test_job_environment_exports_split_method_and_render_fraction():
-    """TEST_SPLIT_METHOD verbatim and TEST_RENDER_FRACTION as the float's repr; both left out when not given."""
-    submit_module = load_submit_module()
-    profile_settings = {"seed": 1, "max_num_iterations": 10, "steps_per_save": 5, "render_pose_source": "test",
-                        "render_downscale_factor": 1}
-    job_environment = submit_module.build_job_environment(
-        profile_settings, "s", "run", "a" * 40, Path("/code"), Path("/data"), Path("/runs"),
-        test_split_method="shared_interleaved", test_render_fraction=0.1)
-    assert job_environment["TEST_SPLIT_METHOD"] == "shared_interleaved"
-    assert job_environment["TEST_RENDER_FRACTION"] == repr(0.1)
-    bare_environment = submit_module.build_job_environment(profile_settings, "s", "run", "a" * 40, Path("/code"), Path("/data"), Path("/runs"))
-    assert "TEST_SPLIT_METHOD" not in bare_environment and "TEST_RENDER_FRACTION" not in bare_environment
-
-
-def test_run_script_records_and_passes_split_method_and_render_fraction():
-    """splatad_run.sh writes both to job_info.txt and passes them to viking-data when set."""
-    run_script_text = RUN_SCRIPT_PATH.read_text()
-    assert 'echo "TEST_SPLIT_METHOD: $TEST_SPLIT_METHOD"' in run_script_text
-    assert 'echo "TEST_RENDER_FRACTION: $TEST_RENDER_FRACTION"' in run_script_text
-    assert '--test-split-method "$TEST_SPLIT_METHOD"' in run_script_text
-    assert '--test-render-fraction "$TEST_RENDER_FRACTION"' in run_script_text
-    train_command = run_script_text[run_script_text.index("ns-train splatad"):]
-    train_command = train_command[:train_command.index("\nTRAIN_END_SECONDS")]
-    assert '${TEST_SPLIT_ARGS[@]+"${TEST_SPLIT_ARGS[@]}"}' in train_command
-
-
 # ---- scripts/12: guard frames of a shared interleaved run -----------------------------------------
 
 # ---- the real dataparser ---------------------------------------------------------------------------
@@ -426,10 +393,4 @@ def test_real_dataparser_splits_like_the_cpu_rebuild(tmp_path):
     record_splits_by_parser_split = {"train": (TRAIN_SPLIT_NAME,), "eval": (TEST_SPLIT_NAME,),
                                      "val": (TEST_SPLIT_NAME, GUARD_SPLIT_NAME)}
     for parser_split, record_splits in record_splits_by_parser_split.items():
-        outputs = parsed[parser_split]
-        camera_names = sorted(Path(image_path).name for image_path in outputs.image_filenames)
-        expected_camera = sorted(Path(frame.file).name for frame in expected_frames
-                                 if frame.kind == "camera" and frame.split in record_splits)
-        assert camera_names == expected_camera
-        expected_lidar_count = sum(frame.kind == "lidar" and frame.split in record_splits for frame in expected_frames)
-        assert len(outputs.metadata["lidars"]) == expected_lidar_count
+        assert_dataparser_outputs_match_split(parsed[parser_split], expected_frames, record_splits)

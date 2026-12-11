@@ -4,20 +4,19 @@
 the NERFSTUDIO_METHOD_CONFIGS registration. The selection block (from `RADAR_MODEL_ARGS=()` up to the
 `ns-train` line) is executed here in a bash subprocess with a controlled environment, so the
 expected values come from the interface contract and not from grepping the script text.
-`splatad_run.sh` and `install_into_neurad.sh` must carry the same registration string.
 """
 
-import re
+import shlex
 import subprocess
 from pathlib import Path
 from typing import Dict, List, Optional
 
 import pytest
 
+from tests.unit.test_render_lidar_script import RUN_ID, RUN_ITERATIONS, run_splatad_script
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 RUN_RUN_SCRIPT_PATH = PROJECT_ROOT / "scripts" / "run" / "splatad_run.sh"
-INSTALL_SCRIPT_PATH = PROJECT_ROOT / "src" / "viking_splatad" / "splatad" / "install_into_neurad.sh"
-SPLATAD_PACKAGE_DIR = PROJECT_ROOT / "src" / "viking_splatad" / "splatad"
 
 # Interface contract: method name -> (spec module, spec attribute). The registration string is the
 # comma join of these three, in this order.
@@ -210,38 +209,37 @@ def test_seed_method_without_inputs_dir_exits_non_zero(method_name):
     assert run_selection(method_environment(method_name, inputs_dir=None)).returncode != 0
 
 
-def test_run_script_has_exactly_one_ns_train_command():
-    """One ns-train line serves every method (the method only changes its suffix and arguments)."""
-    ns_train_lines = [
-        line_text for line_text in RUN_RUN_SCRIPT_PATH.read_text().splitlines() if line_text.startswith("ns-train")
-    ]
-    assert len(ns_train_lines) == 1
-
-
-def test_registered_specs_point_at_existing_module_files():
-    """Every spec in the registration string names a module file under src/viking_splatad/splatad/."""
-    registration = parse_records(run_selection(method_environment("splatad-radar-init-lidar")))["CONFIGS"][0]
-    entries = registration.split(",")
-    assert len(entries) == len(RADAR_METHOD_SPECS)
-    for entry in entries:
-        method_name, _, module_and_attribute = entry.partition("=")
-        module_name, _, spec_attribute = module_and_attribute.partition(":")
-        assert method_name and spec_attribute, entry
-        module_prefix = "viking_splatad.splatad."
-        assert module_name.startswith(module_prefix), entry
-        module_path = SPLATAD_PACKAGE_DIR / (module_name[len(module_prefix):] + ".py")
-        assert module_path.is_file(), f"{entry}: missing {module_path}"
-
-
-def registration_values_in(text: str) -> List[str]:
-    """Return every NERFSTUDIO_METHOD_CONFIGS= assignment value in `text` (quotes stripped)."""
-    return [
-        quoted or bare
-        for quoted, bare in re.findall(r'NERFSTUDIO_METHOD_CONFIGS=(?:"([^"]*)"|(\S+))', text)
-    ]
-
-
-def test_install_script_prints_the_run_script_registration():
-    """install_into_neurad.sh prints the same comma-joined value as splatad_run.sh."""
-    run_value = parse_records(run_selection(method_environment("splatad-radar-init-lidar")))["CONFIGS"][0]
-    assert run_value in registration_values_in(INSTALL_SCRIPT_PATH.read_text())
+def test_radar_job_uses_registered_method_directory_and_parser_local_seed_option(tmp_path):
+    """Mocked jobs train and pass the same radar checkpoint to every output step."""
+    training_method = "splatad-radar-init-lidar"
+    train_dir = tmp_path / "runs" / RUN_ID / "train" / "may_short_grass" / training_method / RUN_ID
+    checkpoint_dir = train_dir / "nerfstudio_models"
+    checkpoint_dir.mkdir(parents=True)
+    (train_dir / "config.yml").write_text("synthetic radar config")
+    (checkpoint_dir / f"step-{RUN_ITERATIONS - 1:09d}.ckpt").write_text("")
+    extra_environment = {
+        "TRAIN_METHOD": training_method,
+        "RADAR_INPUTS_DIR": "radar_inputs",
+        "RADAR_LIDAR_LOSS_WEIGHT": "1",
+        "RADAR_LIDAR_GATE_QUANTILE": "0.5",
+        "RADAR_LIDAR_GATE_CHUNK_SIZE": "1",
+    }
+    completed, calls, job_info = run_splatad_script(tmp_path, extra_environment, "", True)
+    assert completed.returncode == 0, completed.stderr
+    assert "end_utc:" in job_info
+    tokenized_calls = [shlex.split(call) for call in calls]
+    train_calls = [arguments for arguments in tokenized_calls if arguments[0] == "ns-train"]
+    assert len(train_calls) == 1
+    train_arguments = train_calls[0]
+    assert train_arguments[1] == training_method
+    assert train_arguments.index("--radar-inputs-dir") > train_arguments.index("viking-data")
+    seed_option_index = train_arguments.index("--radar-inputs-dir")
+    assert train_arguments[seed_option_index + 1] == str(tmp_path / "data/may_short_grass/radar_inputs")
+    assert "--pipeline.datamanager.dataparser.radar-inputs-dir" not in train_arguments
+    # Both the render-config writer and lidar renderer must load this method's checkpoint config.
+    for script_name, option_name in (
+        ("12_prepare_rerender.py", "--train-config"),
+        ("08_render_lidar_pointcloud.py", "--load-config"),
+    ):
+        arguments = next(arguments for arguments in tokenized_calls if any(script_name in token for token in arguments))
+        assert arguments[arguments.index(option_name) + 1] == str(train_dir / "config.yml")

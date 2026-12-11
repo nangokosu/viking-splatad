@@ -2,8 +2,7 @@
 
 The test set is K contiguous time blocks shared by camera and lidar, centred at k/(K+1) of the
 window, each (1 - f)/K of it long. Covered here: the transform itself (known answers), the CPU
-rebuild in scripts/09, the session config -> run_variant.py -> splatad_run.sh plumbing, and
-(when torch + patched neurad-studio are importable) the real dataparser agreeing with the rebuild.
+rebuild in scripts/09, and (when torch + patched neurad-studio are importable) the real dataparser agreeing with the rebuild.
 """
 
 import json
@@ -13,8 +12,13 @@ import numpy as np
 import pytest
 import yaml
 
-from tests.unit.test_run_split import run_script, write_renders, write_synthetic_dataset
-from tests.unit.test_run_profiles import PROJECT_ROOT, load_submit_module
+from tests.unit.test_run_split import (
+    assert_dataparser_outputs_match_split,
+    run_script,
+    write_renders,
+    write_synthetic_dataset,
+)
+from tests.unit.test_run_profiles import load_submit_module
 from viking_splatad.dataset.run_split import (
     build_run_split,
     build_run_split_with_blocks,
@@ -22,9 +26,6 @@ from viking_splatad.dataset.run_split import (
     split_digest,
 )
 from viking_splatad.splatad.viking_conversions import open_dataset_view
-
-RUN_SCRIPT_PATH = PROJECT_ROOT / "scripts" / "run" / "splatad_run.sh"
-SESSION_CONFIG_DIRECTORY = PROJECT_ROOT / "configs" / "sessions"
 
 
 @pytest.mark.covers("T60")
@@ -222,39 +223,6 @@ def test_bad_block_count_in_the_session_config_is_refused(tmp_path, bad_count):
         load_submit_module().session_test_block_count("s", tmp_path / "intermediate", tmp_path / "sessions")
 
 
-def test_may_and_june_sessions_use_the_same_block_split():
-    """May, June B and June R must share the split rule (CLAUDE.md: same split for every run)."""
-    submit_module = load_submit_module()
-    block_counts = {session_path.stem: submit_module.session_test_block_count(
-        session_path.stem, PROJECT_ROOT / "absent", SESSION_CONFIG_DIRECTORY)
-        for session_path in SESSION_CONFIG_DIRECTORY.glob("*.yaml")}
-    assert {"may_short_grass", "june_tall_grass"} <= set(block_counts)
-    assert len(set(block_counts.values())) == 1
-
-
-def test_job_environment_exports_the_block_count():
-    """TEST_BLOCK_COUNT is the integer's decimal string, the spelling tyro parses for an int."""
-    submit_module = load_submit_module()
-    profile_settings = {"seed": 1, "max_num_iterations": 1, "steps_per_save": 1,
-                        "render_pose_source": "test", "render_downscale_factor": 1}
-    job_environment = submit_module.build_job_environment(
-        profile_settings, "s", "run", "a" * 40, Path("/code"), Path("/data"), Path("/runs"), test_block_count=2)
-    assert job_environment["TEST_BLOCK_COUNT"] == "2"
-    assert "TEST_BLOCK_COUNT" not in submit_module.build_job_environment(
-        profile_settings, "s", "run", "a" * 40, Path("/code"), Path("/data"), Path("/runs"))
-
-
-def test_run_script_requires_records_and_passes_the_block_count():
-    """Static check: required, written to job_info.txt, given to viking-data as --test-block-count."""
-    run_script_text = RUN_SCRIPT_PATH.read_text()
-    required_block = run_script_text[run_script_text.index("for required_variable in"):run_script_text.index("; do")]
-    assert "TEST_BLOCK_COUNT" in required_block
-    job_info_block = run_script_text[run_script_text.index("for exported_variable in"):]
-    assert "TEST_BLOCK_COUNT" in job_info_block[:job_info_block.index("; do")]
-    train_command = run_script_text[run_script_text.index("ns-train splatad"):run_script_text.index("TRAIN_END_SECONDS=")]
-    assert '--test-block-count "$TEST_BLOCK_COUNT"' in train_command
-
-
 def _neurad_ready() -> bool:
     """True when torch and the patched neurad-studio import (Docker image / cluster env only)."""
     try:
@@ -286,10 +254,4 @@ def test_real_dataparser_splits_like_the_cpu_rebuild(tmp_path):
                                                              test_block_count=block_count)
     assert len(blocks) == block_count
     for parser_split, record_split in (("train", "train"), ("eval", "test")):
-        outputs = parsed[parser_split]
-        camera_names = sorted(Path(image_path).name for image_path in outputs.image_filenames)
-        expected_camera = sorted(Path(frame.file).name for frame in expected_frames
-                                 if frame.kind == "camera" and frame.split == record_split)
-        assert camera_names == expected_camera
-        expected_lidar_count = sum(frame.kind == "lidar" and frame.split == record_split for frame in expected_frames)
-        assert len(outputs.metadata["lidars"]) == expected_lidar_count
+        assert_dataparser_outputs_match_split(parsed[parser_split], expected_frames, (record_split,))

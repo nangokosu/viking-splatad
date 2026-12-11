@@ -460,24 +460,6 @@ def test_partial_run_then_full_run_equals_full_run(synthetic_session):
     assert validate_dataset(config["session"]["output_dir"]).passed
 
 
-def test_raw_own_deskew_matches_deskewed_topic(synthetic_session):
-    """Own deskew (T13) of the raw topic reproduces the deskewed topic's points for a known motion."""
-    deskewed_config = make_config(synthetic_session, "deskewed", "from_deskewed")
-    raw_config = make_config(synthetic_session, "raw_own_deskew", "from_raw")
-    run_pipeline(deskewed_config)
-    run_pipeline(raw_config)
-    from_deskewed = read_dataset(deskewed_config["session"]["output_dir"]).streams["ouster"]
-    from_raw = read_dataset(raw_config["session"]["output_dir"]).streams["ouster"]
-    # Raw runs need poses for the whole sweep, so compare the common prefix of sweeps.
-    common = min(len(from_deskewed.frames), len(from_raw.frames))
-    assert common > 0 and validate_dataset(raw_config["session"]["output_dir"]).passed
-    for index in range(common):
-        assert from_deskewed.frames[index].shape == from_raw.frames[index].shape
-        # float32 storage of coordinates ~ 1e-6 relative; the slack covers mm range quantisation.
-        assert np.allclose(from_deskewed.frames[index][:, :3], from_raw.frames[index][:, :3], atol=2e-3)
-        assert np.allclose(from_deskewed.frames[index][:, 4], from_raw.frames[index][:, 4], atol=1e-6)
-
-
 def test_sessions_never_mix(synthetic_session):
     """A derived.json from another session is refused instead of reused."""
     config = make_config(synthetic_session)

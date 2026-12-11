@@ -262,3 +262,95 @@ def test_rolling_shutter_disabled_and_invalid():
         rolling_shutter_parameters("middle", 0.01)
     with pytest.raises(ValueError):
         rolling_shutter_parameters("center", -0.01)
+
+
+def gaussian_blob_image(centre_x, centre_y, width, height, sigma):
+    """float32 image with an analytic Gaussian blob (no rasterisation rounding) as uint8 0..255."""
+    column_grid, row_grid = np.meshgrid(np.arange(width), np.arange(height))
+    blob = np.exp(-((column_grid - centre_x) ** 2 + (row_grid - centre_y) ** 2) / (2 * sigma**2))
+    return np.round(255.0 * blob).astype(np.uint8)
+
+
+@pytest.mark.covers("T7c")
+def test_undistort_strong_distortion_blob_position_crop_and_validity():
+    """Strongly distorted blobs land at K_new (X/Z, Y/Z) within 0.4 px; the crop has no invalid border."""
+    intrinsics = CameraIntrinsics(
+        fx=300.0, fy=310.0, cx=200.5, cy=150.5, width=400, height=300,
+        distortion=np.array([-0.35, 0.12, 0.002, -0.003, 0.0]), model="plumb_bob",
+    )
+    camera_matrix = intrinsics.camera_matrix()
+    # Off-axis 3D points (normalised x, y at z = 1), each well inside the valid region after the crop.
+    normalised_points = [(-0.30, -0.2), (0.25, 0.15), (0.0, -0.1), (0.2, -0.2)]
+    for normalised_x, normalised_y in normalised_points:
+        point_3d = np.array([[normalised_x, normalised_y, 1.0]])
+        distorted_pixel, _ = cv2.projectPoints(
+            point_3d, np.zeros(3), np.zeros(3), camera_matrix, intrinsics.distortion
+        )
+        distorted_x, distorted_y = distorted_pixel.reshape(2)
+        image = gaussian_blob_image(distorted_x, distorted_y, intrinsics.width, intrinsics.height, sigma=3.0)
+        undistorted, new_intrinsics = undistort_image(image, intrinsics)
+        # Intensity-weighted centroid of the blob in the output (sub-pixel).
+        rows, columns = np.mgrid[0 : undistorted.shape[0], 0 : undistorted.shape[1]]
+        weights = undistorted.astype(np.float64)
+        centroid_x = (columns * weights).sum() / weights.sum()
+        centroid_y = (rows * weights).sum() / weights.sum()
+        expected_x = new_intrinsics.fx * normalised_x + new_intrinsics.cx
+        expected_y = new_intrinsics.fy * normalised_y + new_intrinsics.cy
+        assert abs(centroid_x - expected_x) < 0.4
+        assert abs(centroid_y - expected_y) < 0.4
+    # alpha = 0: the cropped region contains only valid source pixels, so a white image stays white.
+    white_undistorted, white_intrinsics = undistort_image(np.full((300, 400), 255, dtype=np.uint8), intrinsics)
+    assert white_undistorted.min() >= 254
+    assert white_undistorted.shape == (white_intrinsics.height, white_intrinsics.width)
+    # alpha = 0 zooms until no invalid pixel is left, so the frame is (nearly) kept whole: at most the
+    # last row/column (1 px) is cropped by the ROI. alpha = 1 would keep every source pixel and crop the
+    # large black border away instead, shrinking the output far below this bound.
+    max_cropped_pixels = 1
+    assert white_intrinsics.width >= intrinsics.width - max_cropped_pixels
+    assert white_intrinsics.height >= intrinsics.height - max_cropped_pixels
+    # The principal point stays inside the output image.
+    assert 0 < white_intrinsics.cx < white_intrinsics.width and 0 < white_intrinsics.cy < white_intrinsics.height
+    assert np.all(white_intrinsics.distortion == 0.0)
+
+
+@pytest.mark.covers("T8")
+def test_decode_resize_non_half_factor_on_nonuniform_image_per_axis_scale_and_content():
+    """Factor 0.37 rounds the two axes differently; intrinsics use the realised per-axis scales."""
+    width, height = 320, 240
+    intrinsics = CameraIntrinsics(
+        fx=250.0, fy=260.0, cx=160.5, cy=118.5, width=width, height=height,
+        distortion=np.zeros(5), model="plumb_bob",
+        projection_matrix=np.eye(3, 4),
+    )
+    # Ramps: R grows with the column, G with the row, B constant, so axes and channels are distinguishable.
+    rgb = np.zeros((height, width, 3), dtype=np.float64)
+    rgb[:, :, 0] = np.linspace(0, 255, width)[None, :]
+    rgb[:, :, 1] = np.linspace(0, 255, height)[:, None]
+    rgb[:, :, 2] = 128
+    _, encoded = cv2.imencode(".jpg", cv2.cvtColor(rgb.astype(np.uint8), cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 100])
+    resize_factor = 0.37
+    image, out = decode_and_resize_image(encoded.tobytes(), intrinsics, resize_factor)
+    new_width, new_height = int(round(width * resize_factor)), int(round(height * resize_factor))  # 118 x 89
+    scale_x, scale_y = new_width / width, new_height / height
+    assert scale_x != scale_y  # the point of the factor: rounding makes the axes differ
+    assert image.shape == (new_height, new_width, 3)
+    assert (out.width, out.height) == (new_width, new_height)
+    assert out.fx == pytest.approx(250.0 * scale_x) and out.fy == pytest.approx(260.0 * scale_y)
+    assert out.cx == pytest.approx((160.5 + 0.5) * scale_x - 0.5)
+    assert out.cy == pytest.approx((118.5 + 0.5) * scale_y - 0.5)
+    assert out.projection_matrix is None and out.model == "plumb_bob"
+    # Content: area-averaging a linear ramp over output pixel c gives the ramp value at source position
+    # (c + 0.5) / scale - 0.5. The ramp spans 255 levels over (extent - 1) source pixels. JPEG q=100 error is
+    # a few levels, so 6 levels is the tolerance.
+    column_source = (np.arange(new_width) + 0.5) / scale_x - 0.5
+    row_source = (np.arange(new_height) + 0.5) / scale_y - 0.5
+    expected_red = column_source * 255.0 / (width - 1)
+    expected_green = row_source * 255.0 / (height - 1)
+    interior_columns, interior_rows = slice(3, new_width - 3), slice(3, new_height - 3)  # skip border blending
+    assert np.abs(image[40, interior_columns, 0] - expected_red[interior_columns]).max() < 6
+    assert np.abs(image[interior_rows, 50, 1] - expected_green[interior_rows]).max() < 6
+    assert np.abs(image[:, :, 2].astype(int) - 128).max() < 6
+    # A factor above 1 upsamples and still reports consistent sizes.
+    upsampled, up_intrinsics = decode_and_resize_image(encoded.tobytes(), intrinsics, 1.5)
+    assert upsampled.shape[:2] == (up_intrinsics.height, up_intrinsics.width) == (360, 480)
+    assert up_intrinsics.fx == pytest.approx(250.0 * 1.5)

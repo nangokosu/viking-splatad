@@ -2,7 +2,9 @@
 
 import numpy as np
 import pytest
+from scipy.spatial.transform import Rotation
 
+from tests.unit.random_transforms import ALGEBRA_TOLERANCE, RANDOM_SEED, random_rotation
 from viking_splatad.extract.deskew import deskew_points
 
 # Synthetic scene constants (test fixtures, not tuned parameters).
@@ -93,25 +95,46 @@ def test_deskew_wrong_motion_sign_is_detected():
 
 
 @pytest.mark.covers("T13")
-def test_deskew_rotation_about_z_known_answer():
-    """Pure yaw rate: a world-fixed point is mapped by the analytic relative rotation."""
-    yaw_rate = 0.5  # rad/s fixture
-    reference_time = 0.0
-    capture_time = 0.2
+def test_deskew_rotating_translating_rig_with_nonzero_reference_rotation():
+    """Points of a world-static scene map to the reference frame via R_ref^T (R_p p + t_p - t_ref)."""
+    rng = np.random.default_rng(RANDOM_SEED)
+    # Pose model T(t) = (R0 * Rot(axis, rate*t), velocity*t + origin): non-zero rotation at
+    # every time (R0 != I), rotation and translation both vary, and they do not commute.
+    base_rotation = random_rotation(rng)
+    spin_axis = rng.normal(size=3)
+    spin_axis /= np.linalg.norm(spin_axis)
+    spin_rate = 0.7  # rad/s fixture
+    velocity = np.array([3.0, -1.5, 0.8])
+    origin = np.array([2.0, -4.0, 1.0])
+
+    def rotation_at(time_value):
+        """Pose rotation matrix at one time."""
+        return (base_rotation * Rotation.from_rotvec(spin_axis * spin_rate * time_value)).as_matrix()
 
     def pose_at(times):
-        yaw = yaw_rate * np.asarray(times)
-        poses = np.tile(np.eye(4), (len(yaw), 1, 1))
-        poses[:, 0, 0], poses[:, 0, 1] = np.cos(yaw), -np.sin(yaw)
-        poses[:, 1, 0], poses[:, 1, 1] = np.sin(yaw), np.cos(yaw)
+        """T_world_lidar for each time."""
+        poses = np.tile(np.eye(4), (len(times), 1, 1))
+        for pose_index, time_value in enumerate(times):
+            poses[pose_index, :3, :3] = rotation_at(time_value)
+            poses[pose_index, :3, 3] = origin + velocity * time_value
         return poses
 
-    # World point (3,0,0) seen at capture time sits at R(-yaw_c) @ p_world in sensor frame.
-    yaw_capture = yaw_rate * capture_time
-    point_sensor = np.array([[3 * np.cos(yaw_capture), -3 * np.sin(yaw_capture), 0.0]])
-    deskewed, relative_time = deskew_points(
-        point_sensor, np.array([capture_time]), pose_at, reference_time
-    )
-    # At the reference time yaw = 0 so the sensor frame equals the world frame.
-    np.testing.assert_allclose(deskewed, [[3.0, 0.0, 0.0]], atol=1e-12)
-    assert relative_time[0] == pytest.approx(capture_time - reference_time)
+    point_count = 12
+    reference_time = 7.3  # non-zero reference
+    capture_times = reference_time + rng.uniform(-0.3, 0.3, size=point_count)
+    world_points = rng.uniform(-10, 10, size=(point_count, 3))
+    # Sensor-frame measurement at capture time: R_p^T (p_world - t_p).
+    raw_points = np.stack([
+        rotation_at(time_value).T @ (world_point - (origin + velocity * time_value))
+        for world_point, time_value in zip(world_points, capture_times)
+    ])
+    deskewed, relative_time = deskew_points(raw_points, capture_times, pose_at, reference_time)
+
+    # Expected: the same world point seen from the reference pose. The sensor rotates and moves
+    # during the sweep, so a correct answer must also differ from the raw points (guards a no-op).
+    reference_rotation = rotation_at(reference_time)
+    reference_origin = origin + velocity * reference_time
+    expected = np.stack([reference_rotation.T @ (world_point - reference_origin) for world_point in world_points])
+    np.testing.assert_allclose(deskewed, expected, atol=ALGEBRA_TOLERANCE)
+    assert np.abs(deskewed - raw_points).max() > 0.1
+    np.testing.assert_allclose(relative_time, capture_times - reference_time, atol=1e-12)

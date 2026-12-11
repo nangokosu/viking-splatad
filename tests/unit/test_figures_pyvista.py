@@ -2,7 +2,6 @@
 
 import dataclasses
 import itertools
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -36,11 +35,10 @@ from viking_splatad.viz.figures_pyvista import (
     scene_camera_points,
 )
 from viking_splatad.labels.cuboids import Cuboid, compute_cuboid_geometry
+from tests.unit.pyvista_doubles import CHANNELS, FakePyvista, RecordingPlotter
 
 VOXEL_EDGE_METERS = 0.5
 WINDOW_SIZE = (120, 60)
-STUB_IMAGE_SIDE = 4
-CHANNELS = 3
 COLOURS = {"hit": (10, 160, 10), "false_alarm": (200, 0, 0), "missed": (150, 150, 150), "context": (210, 210, 210),
            "only_radar_init_loss": (30, 100, 180), "only_stock": (250, 120, 10), "both": (40, 160, 70),
            "radar_seed": (140, 100, 190)}
@@ -51,86 +49,6 @@ SETTINGS = FigureSettings(
     campaign_profiles={}, dpi=DPI,
     tile_px=TILE_PX, colours=COLOURS,
     footer_note=FOOTER, representative_metric="recall_H")
-
-
-class RecordingPolyData:
-    """Stand-in for ``pyvista.PolyData``: remembers points, scalars and glyph arguments."""
-
-    def __init__(self, points, lines=None, faces=None):
-        """Store points (and line or face cells)."""
-        self.points = np.asarray(points)
-        self.lines = lines
-        self.faces = faces
-        self.point_data = {}
-
-    def __setitem__(self, name, values):
-        """Record a point scalar array."""
-        self.point_data[name] = np.asarray(values)
-
-    def glyph(self, **glyph_kwargs):
-        """Return self (the cubes keep the scalars)."""
-        return self
-
-
-class RecordingPlotter:
-    """Stand-in for ``pyvista.Plotter`` that records the calls the renderers use."""
-
-    instances = []
-
-    def __init__(self, **kwargs):
-        """Record constructor arguments and register the instance."""
-        self.kwargs = kwargs
-        self.meshes = []
-        self.texts = []
-        self.subplots = []
-        self.linked = False
-        self.closed = False
-        self.camera_position = None
-        self.background = None
-        RecordingPlotter.instances.append(self)
-
-    def add_mesh(self, mesh, **mesh_kwargs):
-        """Record one mesh."""
-        self.meshes.append((mesh, mesh_kwargs))
-
-    def add_text(self, text, **text_kwargs):
-        """Record one text."""
-        self.texts.append(text)
-
-    def subplot(self, row, column):
-        """Record a subplot activation."""
-        self.subplots.append((row, column))
-
-    def set_background(self, colour):
-        """Record the background colour."""
-        self.background = np.asarray(colour)
-
-    def link_views(self):
-        """Record that views were linked."""
-        self.linked = True
-
-    def enable_depth_peeling(self):
-        """No-op."""
-
-    def screenshot(self, return_img=False):
-        """Return a dummy uint8 image."""
-        return np.zeros((STUB_IMAGE_SIDE, STUB_IMAGE_SIDE, CHANNELS), dtype=np.uint8)
-
-    def close(self):
-        """Record the close."""
-        self.closed = True
-
-
-class FakePyvista:
-    """Stand-in for the ``pyvista`` module."""
-
-    PolyData = RecordingPolyData
-    Plotter = RecordingPlotter
-
-    @staticmethod
-    def Cube(**cube_kwargs):
-        """Return the cube arguments as a namespace."""
-        return SimpleNamespace(**cube_kwargs)
 
 
 def last_plotter():
@@ -180,18 +98,6 @@ def test_arm_panels_count_linked_views_and_difference_colours():
     assert mesh_by_colour(plotter, COLOURS["only_radar_init_loss"])[0].points.shape[0] == int(difference["only_first"].sum())
     assert mesh_by_colour(plotter, COLOURS["only_stock"])[0].points.shape[0] == int(difference["only_second"].sum())
     assert plotter.subplots[:2] == [(0, GROUND_TRUTH_PANEL_COLUMN), (0, DIFFERENCE_PANEL_COLUMN)]
-
-
-def test_compose_scene_figure_has_image_legend_footer_and_note():
-    """One image axes, a legend with one entry per input, the footer and the wrapped run note."""
-    from viking_splatad.viz.figures_pyvista import compose_scene_figure
-    image = np.zeros((STUB_IMAGE_SIDE, STUB_IMAGE_SIDE, CHANNELS), dtype=np.uint8)
-    entries = [("hit: 3", COLOURS["hit"], "patch"), ("box", COLOURS["missed"], "line")]
-    figure = compose_scene_figure(image, "short title", entries, SETTINGS, run_note="drawn run: abc")
-    assert len(figure.axes) == 1 and len(figure.axes[0].images) == 1
-    assert [text.get_text() for text in figure.legends[0].get_texts()] == ["hit: 3", "box"]
-    texts = [text.get_text() for text in figure.texts]
-    assert FOOTER in texts and "drawn run: abc" in texts
 
 
 # ---- GT boxes, grid layout, tight camera (synthetic known-answer inputs) ----
@@ -320,22 +226,6 @@ def test_scene_camera_points_union_of_drawn_cells_and_box_corners():
     points = scene_camera_points(centres, outcomes, difference, [box])
     expected = np.vstack([centres[[0, 2]], compute_cuboid_geometry(box).corners])
     np.testing.assert_allclose(points, expected)
-
-
-def test_scene_window_follows_the_aspect():
-    """Panel width / height of the window grid equals the requested aspect to within one pixel of rounding."""
-    import importlib.util
-    from pathlib import Path
-    script_path = Path(__file__).resolve().parents[2] / "scripts" / "26_occupancy_figures.py"
-    module_spec = importlib.util.spec_from_file_location("script26_for_window_test", script_path)
-    script = importlib.util.module_from_spec(module_spec)
-    module_spec.loader.exec_module(script)
-    context = SimpleNamespace(settings=SETTINGS)
-    aspect = 2.5
-    window_width, window_height = script.FigureContext.scene_window(context, aspect)
-    panel_width, panel_height = window_width / SCENE_GRID_COLUMNS, window_height / SCENE_GRID_ROWS
-    assert panel_width == TILE_PX * script.SCENE_PANEL_TILES
-    assert abs(panel_width / panel_height - aspect) < aspect / panel_height
 
 
 # ---- content bounding box and grid crop (synthetic images) ----

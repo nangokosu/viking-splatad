@@ -223,6 +223,16 @@ def run_script(run_dir: Path, dataset_dir: Path) -> int:
     return load_extract_split_module().main(["--run-dir", str(run_dir), "--dataset-dir", str(dataset_dir)])
 
 
+def assert_dataparser_outputs_match_split(outputs, expected_frames, record_splits) -> None:
+    """The dataparser's camera file names and lidar count equal those of the rebuilt frames in ``record_splits``."""
+    camera_names = sorted(Path(image_path).name for image_path in outputs.image_filenames)
+    expected_camera = sorted(Path(frame.file).name for frame in expected_frames
+                             if frame.kind == "camera" and frame.split in record_splits)
+    assert camera_names == expected_camera
+    expected_lidar_count = sum(frame.kind == "lidar" and frame.split in record_splits for frame in expected_frames)
+    assert len(outputs.metadata["lidars"]) == expected_lidar_count
+
+
 def test_script_documents_a_successful_run_deterministically(tmp_path):
     """A complete run with matching renders: record written, same frames, byte-identical re-run.
 

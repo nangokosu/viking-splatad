@@ -7,17 +7,18 @@ Assumption: the session config names the camera under ``camera.name`` (as in
 import importlib.util
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
 import pytest
 
-from tests.unit.test_unpainted_artifact import synthetic_artifact
+from tests.unit.test_radar_artifact import synthetic_artifact
+from tests.unit.test_radar_variant_profiles import make_dataset_directory
+from tests.unit.test_run_profiles import load_submit_module
 from viking_splatad.dataset.writer import FRAME_FILE_PATTERN, write_dataset
-from viking_splatad.radar_init.artifact import (
-    ARTIFACT_SCHEMA, PAINTED_ARTIFACT_SCHEMA, UNPAINTED_CAMERA_STAMP_NS, load_verified_anchors,
-)
-from viking_splatad.radar_init.build import build_unpainted_artifact, source_digest
+from viking_splatad.radar_init.artifact import PAINTED_ARTIFACT_SCHEMA, UNPAINTED_CAMERA_STAMP_NS, load_verified_anchors
+from viking_splatad.radar_init.build import source_digest
 from viking_splatad.radar_init.seeds import NEUTRAL_GREY_RGB
 from viking_splatad.splatad.viking_conversions import open_dataset_view
 
@@ -31,6 +32,9 @@ BEHIND_TARGET_MAP = np.array([2.0, 0.5, -10.0])
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = REPOSITORY_ROOT / "scripts" / "07_build_radar_seeds.py"
 SESSION_NAME = "may_short_grass"  # real session config used by the script-07 tests
+# A radar-variant profile of may_short_grass and the anchor profile it reads.
+VARIANT_PROFILE = "may_scene_a_radar_init_loss"
+VARIANT_ANCHOR_PROFILE = "may_scene_a_radar_init"
 
 
 def painted_fixture(tmp_path):
@@ -149,18 +153,47 @@ def test_painted_anchor_colour_is_the_pixel_its_mean_projects_to(tmp_path):
     assert painted_count >= 1
 
 
-def test_unpainted_build_is_schema_one_without_rgb(tmp_path):
-    """Regression: build_unpainted_artifact keeps writing Neel's schema /1 artifact, unchanged."""
-    root, settings, config, calibration, options, _ = synthetic_artifact(tmp_path)
-    output = tmp_path / "anchors"
-    build_unpainted_artifact(root, config, settings, options, output, calibration)
-    arrays, metadata = load_verified_anchors(output, root, "synthetic", settings)
-    assert metadata["schema"] == ARTIFACT_SCHEMA
-    assert metadata["gaussian_initialization"] is False
-    assert "rgb" not in arrays and "painting" not in metadata
+def test_build_records_the_painters_radius_and_passes_k(tmp_path, monkeypatch):
+    """build.py records the painter's returned radius and forwards the configured frame count."""
+    from viking_splatad.radar_init import build as build_module
+
+    recorded = {}
+    real_painter = build_module.paint_anchors_from_train_cameras
+
+    def spying_painter(*arguments, **keywords):
+        """Delegate to the real painter, remembering its keywords and returned radius."""
+        recorded["keywords"] = keywords
+        result = real_painter(*arguments, **keywords)
+        recorded["radius"] = result.footprint_radius_pixels
+        return result
+
+    monkeypatch.setattr(build_module, "paint_anchors_from_train_cameras", spying_painter)
+    root, settings, config, calibration, options, _ = painted_fixture(tmp_path)
+    options = dict(options, paint_frames_per_camera=3)
+    metadata = build_module.build_radar_anchor_artifact(
+        root, config, settings, options, tmp_path / "out", calibration, paint_seed_colours=True)
+    assert recorded["keywords"]["paint_frames_per_camera"] == 3
+    assert metadata["painting"]["footprint_radius_pixels"] == pytest.approx(recorded["radius"])
+    # The recorded radius is also f*tan(cell/2) from the manifest intrinsics and the configured cells.
+    intrinsics = open_dataset_view(root).manifest["cameras"][CAMERA_NAME]
+    expected_radius = max(intrinsics["fx"] * np.tan(np.deg2rad(options["azimuth_cell_degrees"]) / 2),
+                          intrinsics["fy"] * np.tan(np.deg2rad(options["elevation_cell_degrees"]) / 2))
+    assert metadata["painting"]["footprint_radius_pixels"] == pytest.approx(expected_radius)
 
 
 # --- script 07: painting decision and default output path ----------------------------------------
+
+
+def load_build_script():
+    """Load scripts/07_build_radar_seeds.py as a module.
+
+    Returns:
+        The loaded module.
+    """
+    module_spec = importlib.util.spec_from_file_location("build_radar_seeds_script", SCRIPT_PATH)
+    script = importlib.util.module_from_spec(module_spec)
+    module_spec.loader.exec_module(script)
+    return script
 
 
 class _Metadata(dict):
@@ -195,9 +228,7 @@ def run_script_07(tmp_path, monkeypatch, profile, extra_arguments=()):
     manifest = json.loads(manifest_path.read_text())
     manifest["session"]["name"] = SESSION_NAME
     manifest_path.write_text(json.dumps(manifest))
-    module_spec = importlib.util.spec_from_file_location("build_radar_seeds_script", SCRIPT_PATH)
-    script = importlib.util.module_from_spec(module_spec)
-    module_spec.loader.exec_module(script)
+    script = load_build_script()
     recorded = {}
 
     def record_build(dataset, session_config, settings, options, out, calibration=None,
@@ -209,7 +240,7 @@ def run_script_07(tmp_path, monkeypatch, profile, extra_arguments=()):
 
     monkeypatch.setattr(script, "build_radar_anchor_artifact", record_build)
     # The recorder writes no artifact, so the post-build contract check (covered by
-    # test_radar_review_fixes.py) is replaced by a passing report here.
+    # test_script_07_validates_the_built_artifact below) is replaced by a passing report here.
     from viking_splatad.contract.splatad_contract import CheckResult, ContractReport
 
     monkeypatch.setattr(script, "validate_radar_inputs", lambda *arguments, **keywords: ContractReport(
@@ -247,3 +278,56 @@ def test_script_07_explicit_out_overrides_the_default(tmp_path, monkeypatch):
     _, recorded = run_script_07(tmp_path, monkeypatch, "may_scene_a_radar_init",
                                 ("--out", str(explicit)))
     assert recorded["out"] == explicit
+
+
+def test_script_07_checks_the_anchor_split_before_building(tmp_path, monkeypatch):
+    """Script 07 refuses a profile whose split differs from its anchor's, without building."""
+    script = load_build_script()
+    helpers = load_submit_module()
+    built = []
+
+    def refuse_split(*arguments):
+        """Stand-in helper reporting a split mismatch."""
+        raise helpers.GateFailure("split differs: train_fraction")
+
+    monkeypatch.setattr(script, "require_radar_anchor_split_matches", refuse_split)
+    monkeypatch.setattr(script, "build_radar_anchor_artifact", lambda *arguments, **keywords: built.append(1))
+    dataset = make_dataset_directory(tmp_path, SESSION_NAME)
+    with pytest.raises(helpers.GateFailure, match="train_fraction"):
+        script.main(["--dataset", str(dataset), "--session", "may_short_grass", "--profile", VARIANT_PROFILE])
+    assert not built
+
+
+def test_script_07_unknown_profile_is_a_clear_error(tmp_path, capsys):
+    """An unknown --profile names the profile in an error and exits non-zero, not a raw KeyError."""
+    script = load_build_script()
+    dataset = make_dataset_directory(tmp_path, "may_short_grass")
+    status = script.main(["--dataset", str(dataset), "--session", "may_short_grass",
+                          "--profile", "no_such_profile"])
+    assert status != 0
+    assert "no_such_profile" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("report_passed, expected_status", [(True, 0), (False, 1)])
+def test_script_07_validates_the_built_artifact(tmp_path, monkeypatch, capsys, report_passed, expected_status):
+    """After building, script 07 runs the contract with the paint flag; a failing report returns 1."""
+    from viking_splatad.contract import splatad_contract
+    validations = []
+
+    def fake_validate(root, session_name, dataset_root, expected_split_settings, require_seed_colours):
+        """Record the call and return a canned report."""
+        validations.append((Path(root), session_name, require_seed_colours))
+        return SimpleNamespace(passed=report_passed, to_markdown=lambda: "REPORT-MARKDOWN")
+
+    # The script imports the name at load time, so patch the source module before loading it.
+    monkeypatch.setattr(splatad_contract, "validate_radar_inputs", fake_validate)
+    script = load_build_script()
+    metadata = {"painting": {"painted_fraction": 0.0}}
+    monkeypatch.setattr(script, "build_radar_anchor_artifact",
+                        lambda *arguments, **keywords: _Metadata(metadata))
+    dataset = make_dataset_directory(tmp_path, "may_short_grass")
+    status = script.main(["--dataset", str(dataset), "--session", "may_short_grass",
+                          "--profile", VARIANT_PROFILE])
+    assert status == expected_status
+    assert validations == [(dataset / "radar_inputs" / VARIANT_ANCHOR_PROFILE, "may_short_grass", True)]
+    assert ("REPORT-MARKDOWN" in capsys.readouterr().out) == (not report_passed)

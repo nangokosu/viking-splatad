@@ -4,6 +4,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from scipy.spatial.transform import Rotation
 
 from viking_splatad.extract.calibration import (
     compare_transforms,
@@ -13,6 +14,8 @@ from viking_splatad.extract.calibration import (
 
 FIXTURE_PATH = Path(__file__).resolve().parents[1] / "fixtures" / "extrinsics_real.txt"
 ABSOLUTE_TOLERANCE = 1e-9
+# Arbitrary fixed seed: only reproducibility of the random rotations.
+RANDOM_SEED = 777
 
 
 def quaternion_to_matrix(quaternion_xyzw):
@@ -116,14 +119,6 @@ def test_radar_variant_selection(real_text, variant, quaternion_xyzw):
 
 
 @pytest.mark.covers("T5")
-def test_variants_differ(real_text):
-    """May and June radar rotations are genuinely different matrices."""
-    short_matrix = parse_extrinsics_text(real_text, "short_grass")["base_link->hugin_radar"]
-    high_matrix = parse_extrinsics_text(real_text, "high_grass")["base_link->hugin_radar"]
-    assert not np.allclose(short_matrix, high_matrix, atol=1e-4)
-
-
-@pytest.mark.covers("T5")
 def test_missing_variant_raises(real_text):
     """Unknown variant, or text lacking the requested variant, raises."""
     with pytest.raises(ValueError, match="mystery_grass"):
@@ -165,3 +160,39 @@ def test_compare_recovers_known_perturbation(angle_rad):
     translation_error, rotation_error = compare_transforms(transform_a, transform_b)
     assert translation_error == pytest.approx(5.0)
     assert rotation_error == pytest.approx(angle_rad, abs=1e-6)
+
+
+@pytest.mark.covers("T5")
+def test_load_extrinsics_passes_the_variant_through(tmp_path):
+    """load_extrinsics(high_grass) returns the high-grass radar rotation, not the short-grass one."""
+    (tmp_path / "extrinsics").mkdir()
+    (tmp_path / "extrinsics" / "extrinsics.txt").write_text(FIXTURE_PATH.read_text())
+    short = load_extrinsics(tmp_path, "short_grass")["base_link->hugin_radar"]
+    high = load_extrinsics(str(tmp_path), "high_grass")["base_link->hugin_radar"]  # str path accepted
+    # Quaternions copied from the fixture file text (x, y, z, w), converted with scipy (independent code).
+    np.testing.assert_allclose(high[:3, :3], Rotation.from_quat([0.703, 0.711, 0.004, 0.004]).as_matrix(), atol=1e-9)
+    np.testing.assert_allclose(short[:3, :3], Rotation.from_quat([0.701, 0.712, 0.028, 0.027]).as_matrix(), atol=1e-9)
+    assert not np.allclose(short, high, atol=1e-4)
+    # A variant absent from the file propagates the error.
+    with pytest.raises(ValueError):
+        load_extrinsics(tmp_path, "mystery_grass")
+
+
+@pytest.mark.covers("T6")
+def test_compare_transforms_z_only_translation_and_random_rotation_angle():
+    """Translation error uses all three axes; rotation error is the relative angle of random rotations."""
+    rng = np.random.default_rng(RANDOM_SEED)
+    rotation_a = Rotation.from_rotvec(rng.normal(size=3))
+    rotation_b = Rotation.from_rotvec(rng.normal(size=3))
+    transform_a, transform_b = np.eye(4), np.eye(4)
+    transform_a[:3, :3], transform_b[:3, :3] = rotation_a.as_matrix(), rotation_b.as_matrix()
+    transform_a[:3, 3] = [1.0, 2.0, 3.0]
+    transform_b[:3, 3] = [1.0, 2.0, 3.0 + 1.75]  # differs in z only
+    translation_error, rotation_error = compare_transforms(transform_a, transform_b)
+    assert translation_error == pytest.approx(1.75)
+    # Independent angle: magnitude of the relative rotation as computed by scipy's rotvec norm.
+    assert rotation_error == pytest.approx((rotation_a.inv() * rotation_b).magnitude(), abs=1e-9)
+    # Symmetric in its arguments; not "0 for same translation".
+    swapped = compare_transforms(transform_b, transform_a)
+    assert swapped[0] == pytest.approx(translation_error) and swapped[1] == pytest.approx(rotation_error)
+    assert rotation_error > 0.1  # fixture rotations genuinely differ

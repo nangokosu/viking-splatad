@@ -132,7 +132,7 @@ cat "$JOB_INFO"
 export PYTHONPATH="$CODE_DIR/src${PYTHONPATH:+:$PYTHONPATH}"
 # The radar method input checks happen in (d), next to ns-train. The method registration is also
 # exported here, so ns-render and the scripts after training find the radar method specs. The
-# literal must equal RADAR_METHOD_REGISTRATION in (d) (tests/unit/test_radar_review_fixes.py compares them).
+# literal must equal RADAR_METHOD_REGISTRATION in (d) (tests/unit/test_radar_variant_run_script.py checks the exported value).
 if [ "$TRAIN_METHOD" != splatad ]; then
   export NERFSTUDIO_METHOD_CONFIGS="splatad-radar-init=viking_splatad.splatad.radar_init_method:RADAR_INIT_METHOD_SPEC,splatad-radar-init-lidar=viking_splatad.splatad.radar_init_lidar_method:RADAR_INIT_LIDAR_METHOD_SPEC"
 fi

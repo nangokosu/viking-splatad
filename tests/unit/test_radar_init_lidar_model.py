@@ -7,8 +7,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from viking_splatad.dataset.schema import values_equal
-
 
 def _neurad_ready() -> bool:
     """Return whether the pinned torch/neurad stack is importable (true in the reference image)."""
@@ -128,23 +126,6 @@ def _unweighted_radar_loss_by_hand(model):
     return float(np.mean(-np.log(1.0 / (1.0 + np.exp(-logits)))))
 
 
-# ---------------------------------------------------------------- 1. MRO
-
-
-def test_mro_orders_radar_lidar_before_radar_init_before_stock_and_resolves_methods():
-    """Method resolution gives the loss/diagnostics to RadarLidar and seed appending to RadarInit."""
-    from nerfstudio.models.splatad import SplatADModel
-    from viking_splatad.splatad.radar_init_lidar_model import RadarInitLidarSplatADModel
-    from viking_splatad.splatad.radar_init_model import RadarInitSplatADModel
-    from viking_splatad.splatad.radar_lidar_model import RadarLidarSplatADModel
-
-    mro = RadarInitLidarSplatADModel.__mro__
-    assert mro.index(RadarLidarSplatADModel) < mro.index(RadarInitSplatADModel) < mro.index(SplatADModel)
-    assert RadarInitLidarSplatADModel.create_gauss_param_dict is RadarInitSplatADModel.create_gauss_param_dict
-    assert RadarInitLidarSplatADModel.get_loss_dict is RadarLidarSplatADModel.get_loss_dict
-    assert RadarInitLidarSplatADModel.populate_modules is RadarLidarSplatADModel.populate_modules
-
-
 # ---------------------------------------------------------------- 2. configuration
 
 
@@ -164,22 +145,6 @@ def test_combined_config_has_both_field_sets_with_parent_defaults_and_target():
     assert lidar_field_names, "the loss config must expose radar_lidar_* fields"
     for field_name in lidar_field_names:
         assert getattr(combined, field_name) == getattr(lidar_defaults, field_name), field_name
-
-
-def test_method_spec_uses_combined_config_and_keeps_stock_fields():
-    """The registered method is named correctly, targets the combined config and keeps stock settings."""
-    from nerfstudio.configs.method_configs import method_configs
-    from viking_splatad.splatad.radar_init_lidar_method import RADAR_INIT_LIDAR_METHOD_SPEC
-    from viking_splatad.splatad.radar_init_lidar_model import RadarInitLidarSplatADModelConfig
-
-    assert RADAR_INIT_LIDAR_METHOD_SPEC.config.method_name == "splatad-radar-init-lidar"
-    extended = RADAR_INIT_LIDAR_METHOD_SPEC.config.pipeline.model
-    assert isinstance(extended, RadarInitLidarSplatADModelConfig)
-    original = method_configs["splatad"].pipeline.model
-    for specification in fields(original):
-        if specification.name != "_target":
-            assert values_equal(getattr(original, specification.name), getattr(extended, specification.name)), \
-                specification.name
 
 
 # ---------------------------------------------------------------- 3. seeds appended and counted

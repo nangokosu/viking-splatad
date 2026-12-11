@@ -1,16 +1,19 @@
-"""Final-review fixes of the overfitting monitor: finite-only plot limits and small source checks."""
+"""Overfitting monitor: finite-only plot limits, the plot on non-finite logs, and the split record's eval stretches."""
 
 import csv
 import importlib.util
+import json
 import math
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+from tests.unit.test_block_cores import make_core_run
+from tests.unit.test_run_split import run_script
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 PLOT_SCRIPT_PATH = PROJECT_ROOT / "scripts" / "11_plot_overfitting_curves.py"
-SPLIT_SCRIPT_PATH = PROJECT_ROOT / "scripts" / "09_extract_run_split.py"
 TRAIN_TAG = "Train Metrics Dict/psnr"
 TEST_TAG = "Eval Images Metrics Dict (all images)/psnr"
 
@@ -85,24 +88,31 @@ def test_plot_exits_zero_with_non_finite_logged_values(tmp_path):
     assert "nan" in written_values and "inf" in written_values
 
 
-def test_split_script_parses_eval_flag_case_insensitively():
-    """Script 09 lower-cases config.yml's eval_whole_test_blocks before comparing with 'true'."""
-    source_text = SPLIT_SCRIPT_PATH.read_text()
-    assert '.lower() == "true"' in source_text
+def _record_with_config_field(tmp_path: Path, extra_config_line: str) -> dict:
+    """Run script 09 on a core run whose config.yml gets one extra line; return split.json."""
+    run_dir, dataset_dir, _ = make_core_run(tmp_path, 0.5, 0.5)
+    config_path = run_dir / "train" / "synthetic" / "splatad" / "run-c" / "config.yml"
+    if extra_config_line:
+        config_path.write_text(config_path.read_text() + extra_config_line)
+    assert run_script(run_dir, dataset_dir) == 0
+    return json.loads((run_dir / "split.json").read_text())
 
 
-def test_new_split_script_lines_fit_the_line_limit():
-    """The lines this change added to script 09 stay within 100 characters."""
-    source_lines = SPLIT_SCRIPT_PATH.read_text().splitlines()
-    touched = [line for line in source_lines
-               if "eval_whole_test_blocks" in line or "counts_of_sensor" in line
-               or "eval_during_training_s" in line]
-    assert touched and all(len(line) <= 100 for line in touched)
+def test_split_record_val_counts_whole_blocks(tmp_path):
+    """eval_whole_test_blocks: true -> training evaluated the blocks: val = test + guard."""
+    record = _record_with_config_field(tmp_path, "  eval_whole_test_blocks: true\n")
+    assert record["selection"]["eval_whole_test_blocks"] is True
+    assert record["selection"]["eval_during_training_s"] == record["selection"]["test_blocks_s"]
+    for sensor_counts in record["counts"].values():
+        assert sensor_counts["val"] == sensor_counts["test"] + sensor_counts["guard"]
 
 
-def test_plot_script_names_its_styling_and_fallback_constants():
-    """No bare 20.0 fallback, dpi=120 or fontsize literals remain in script 11's logic."""
-    source_text = PLOT_SCRIPT_PATH.read_text()
-    assert "else 20.0" not in source_text
-    assert "dpi=120" not in source_text
-    assert "fontsize=7" not in source_text and "fontsize=10" not in source_text
+def test_split_record_old_run_val_is_cores(tmp_path):
+    """No field (old run) -> val = test, eval stretches = cores, membership unchanged."""
+    new_record = _record_with_config_field(tmp_path / "new", "  eval_whole_test_blocks: true\n")
+    old_record = _record_with_config_field(tmp_path / "old", "")
+    assert old_record["selection"]["eval_whole_test_blocks"] is False
+    assert old_record["selection"]["eval_during_training_s"] == old_record["selection"]["test_cores_s"]
+    for sensor_counts in old_record["counts"].values():
+        assert sensor_counts["val"] == sensor_counts["test"]
+    assert old_record["membership_sha256"] == new_record["membership_sha256"]
